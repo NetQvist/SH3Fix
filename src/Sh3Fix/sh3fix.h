@@ -1,0 +1,195 @@
+// Sh3Fix - display fixes for Silent Hunter 3 on modern Windows, built as the game's d3d9.dll (replaces SH3 Enhancer's).
+// Shared declarations of the plugin's modules:
+//   main.c       DllMain, config (sh3fix.ini), log, hook helpers, crash log
+//   window.c     game window (borderless), mode-change blocking, cursor clip, mouse remap, low-level hook relay
+//   focus.c      AlwaysActive, BackgroundAudio, NoPowerThrottling
+//   device.c     system d3d9 hooks: CreateDevice/Reset sizes, Present, viewports, side clearing, supersampling
+//   widescreen.c Hor+: camera widening (sCamera::SetParameters), pillarbox cameras, scene render-target effects
+//   interface.c  2D layer in widescreen: interface clip, overlays, damage sprites, left-edge slide-outs
+//   sun.c        sun halo, alpha marker, glare probe copy and count
+//   gamesize.c   game object size, menu layout file, event camera view, centred message box
+//   loadscreen.c loading-screen refit
+//   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
+//   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
+//   proxy.c      the Direct3DCreate9 export
+// Game addresses and object layouts used here are documented in docs/sh3fix.md, docs/display.md and docs/binaries/.
+#ifndef SH3FIX_H
+#define SH3FIX_H
+#include <windows.h>
+#include <d3d9.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include "MinHook.h"
+
+/* ---------- config (sh3fix.ini) ---------- */
+typedef struct {
+    /* [Display] */
+    int enabled, block_mode_changes, borderless, pillarbox, clip_cursor, dpi_aware;
+    int out_w, out_h, supersample;            /* output size (0 = game size, -1 = largest fit), supersampling factor */
+    int game_w, game_h, fix_event_camera;     /* GameWidth/GameHeight: 0 = backbuffer size, -1 = off */
+    int fix_dialog_cursor, no_dialog_warp;
+    char monitor[64];                         /* Monitor: "0"/empty = primary, N = DISPLAYN, or a device name */
+    int fix_sun_probe, sun_count_scale;
+    float sun_halo_strength;                  /* SunHaloStrength: halo brightness multiplier, 1 = the game's */
+    /* [Widescreen] */
+    int widescreen, correct_aspect, widen_scene_effects, clip_interface, widen_overlays, slideouts_to_edge;
+    int hide_damage_sprites, fix_sun_halo;
+    /* [System] */
+    int relay_ll_hooks, always_active, background_audio, no_power_throttling;
+    int d3d9ex;                               /* D3D9Ex: 9Ex device, managed -> default pool; 1 = static textures + staging, 2 = dynamic textures */
+    int flip_model, frame_latency;            /* FlipModel, MaxFrameLatency (9Ex device only; device.c) */
+    char d3d9_dll[MAX_PATH];                  /* D3D9Dll resolved to a full path; System32's d3d9.dll when not set */
+    /* [Resolution]: game backbuffer size (DisplayWidth/Height); 0 = the game's own 1024x768 */
+    int disp_w, disp_h;
+    /* [Loading] */
+    int ld_max_fps, ld_no_tex_compression, ld_fast_binding, ld_fast_dxt;
+    /* [LoadScreens] */
+    int ls_enabled, ls_maxscale;
+    float ls_tx, ls_ty, ls_sx, ls_sy;
+    /* [Debug] */
+    int debug_log;
+} Config;
+extern Config cfg;
+void load_config(HINSTANCE self);
+
+/* ---------- log ---------- */
+extern CRITICAL_SECTION g_lock;
+extern FILE *g_log;
+extern LARGE_INTEGER g_qpf, g_t0;
+void slog(const char *fmt, ...);
+/* Diagnostic log lines (distinct camera parameters, viewports, overlays, widescreen side clears): only with [Debug] Log=1. */
+#define dlog(...) do { if (cfg.debug_log) slog(__VA_ARGS__); } while (0)
+/* Distinct-value logging: returns 1 (and remembers the key) the first time a key is seen, while the table has room. */
+int seen_first(void *table, int *n, int cap, const void *key, size_t size);
+
+/* ---------- game addresses and object layouts ---------- */
+#define FIELD(p, off, T) (*(T *)((BYTE *)(p) + (off)))
+/* sh3.exe (ImageBase 0x00400000, no relocations; GWX-KC and OAE builds) */
+#define SH3_READ_INPUT      0x004013d0   /* per-frame keyboard/mouse read, thiscall(1 arg) */
+#define SH3_GAME_INIT       0x00408d50   /* game object init(w, h, hwnd) */
+#define SH3_EVENT_CAM_AREA  0x0044d630   /* event camera "Cam Area" rect -> viewport fractions */
+#define SH3_SUN_HALO        0x00503940   /* sun halo draw, thiscall(glare, sCamera *) */
+#define SH3_SCENE_BLIT      0x00504170   /* draws GameRenderTarget back over the view, fastcall(view) */
+#define SH3_MSGPAGE_PTR     0x0054499c   /* global: the "Page message" menu item */
+#define SH3_FOCUS_WARP_Y    0x004cb7d9   /* menu item focus, cursor warp: mov ecx,0x300 (768 - y flip), 5 bytes */
+#define SH3_FOCUS_WARP      0x004cb7e0   /* ... its push, mouse-position stores and call 0x00401270, 20 bytes */
+#define SH3_LOADSCREEN_CALL1 0x004930fb  /* loading screens' call [0x0051d580] (Kernel BufferSwap), 6 bytes */
+#define SH3_LOADSCREEN_CALL2 0x00493544
+/* EnvSim.act (RVA) */
+#define ENVSIM_SUN_MARKER   0x12200      /* sun alpha marker, thiscall(sun, sCamera *, 2 unused) */
+/* Kernel.dll (RVA, ImageBase 0x10000000) */
+#define KERNEL_PP_GLOBAL    0x685c4      /* D3DPRESENT_PARAMETERS global: W at +0, H at +4, Windowed at +0x20 */
+#define KERNEL_STEXTURE_VT  0x568c8      /* sTexture vtable */
+#define KERNEL_D3DX_LOADSURF 0x2053b    /* static D3DX: D3DXLoadSurfaceFromMemory, stdcall 10 args (ret 0x28 at +0xe2) */
+#define KERNEL_D3DX_FILTERTEX 0x2098a   /* static D3DX: D3DXFilterTexture, stdcall 4 args (ret 0x10 at +0x2ed) */
+#define KERNEL_TEX_FORMATS  0x6958c      /* texture loader's format table: 2 rows x 22 D3DFORMATs (uncompressed, DXT) */
+/* sCamera */
+#define CAM_VP_X0           0xc4         /* viewport left, pixels (int) */
+#define CAM_VP_X1           0xcc         /* viewport right, pixels (int) */
+#define CAM_TANX            0xe4         /* stored tanX (float; the game reads it back) */
+#define CAM_PIXASPECT       0xec         /* stored pixel aspect (float) */
+/* sh3.exe sun glare object (this of SH3_SUN_HALO) */
+#define GLARE_STRENGTH      0xb4         /* float halo strength 0..1, eased each frame by sh3.exe!0x00503ce0 */
+#define CAM_MATERIAL        0x1d0        /* 2D material; its texture at MAT_TEXTURE */
+#define MAT_TEXTURE         0x50
+/* sTexture */
+#define TEX_NAME            0x1c         /* char * */
+#define TEX_W               0x28
+#define TEX_H               0x2c
+/* sOcclusionQuery */
+#define QUERY_OBJ           0x28         /* IDirect3DQuery9 * */
+#define QUERY_COUNT         0x2c         /* stored pixel count, -1 = not ready */
+/* sh3.exe menu items and objects */
+#define ITEM_X              0x78         /* float, left */
+#define ITEM_Y              0x7c         /* float, top (y up) */
+#define ITEM_HSLIDE         0xd0         /* float HorizSlide */
+#define GAME_FINDITEM_VT    0x54         /* game object vtable slot: FindItem thiscall(id, 0, quiet) */
+#define EVENTCAM_RECT       0x114        /* 4 floats: viewport fractions */
+
+/* ---------- hook helpers ---------- */
+int readable(const void *p, size_t n);   /* committed, readable memory */
+extern int g_altD3d9;                    /* [System] D3D9Dll in use, e.g. DXVK (main.c) */
+const char *real_d3d9_path(void);       /* the d3d9.dll Sh3Fix forwards to and hooks (main.c) */
+int monitor_matches(const char *want, const char *dev);   /* [Display] Monitor vs a device name (main.c) */
+int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize);   /* 1 = found, else primary */
+void log_memory(const char *when);       /* process memory and 32-bit address space use */
+/* ex.c: [System] D3D9Ex (Direct3D 9Ex device, managed resources created in the default pool) */
+extern int g_exDevice;                   /* the game's device is a 9Ex device */
+int ex_wanted(void **stack, void *target); /* proxy.c: is this Direct3DCreate9 call Kernel's (hand it the 9Ex object)? */
+void ex_hook_d3d(void *d3d9ex);          /* hook the 9Ex object's CreateDevice when it is another implementation */
+void ex_device_created(IDirect3DDevice9 *dev, void **vt);  /* the game's device: check Ex, hook resource creation */
+HRESULT ex_present_result(HRESULT hr);   /* 9Ex success codes the game doesn't know -> D3D_OK */
+void ex_report(void);                    /* one-line summary of the pool changes */
+void ex_load_done(void);                 /* loading.c after a load: free the staging copies left */
+/* MH_CreateHook on code at a fixed address after comparing its first bytes (and, with ret, the bytes at retOff:
+   the `ret N` that fixes the argument count). Logs and returns 0 when anything doesn't match. */
+int hook_checked(const char *what, void *addr, const void *prologue, size_t n, int retOff, const void *ret, size_t retN,
+                 void *detour, void *orig);
+MH_STATUS hook_export(HMODULE m, const char *sym, void *detour, void *orig);
+/* Overwrite n bytes of code at a fixed address after comparing them with expect; logs and returns 0 on mismatch. */
+int patch_checked(const char *what, void *addr, const void *expect, const void *repl, size_t n);
+
+/* ---------- shared state ---------- */
+extern HWND g_hwnd;                   /* game window ("3D-Engine") */
+extern RECT g_mon;                    /* the game's monitor ([Display] Monitor, default primary) */
+extern UINT_PTR g_exeLo, g_exeHi;     /* sh3.exe image range */
+extern int g_active;                  /* the game window is in front */
+extern UINT_PTR g_kernel;             /* Kernel.dll base */
+extern IDirect3DDevice9 *g_dev;       /* the game's device */
+extern volatile LONG g_bbW, g_bbH;    /* game backbuffer size once the device exists */
+extern LONG g_realW, g_realH;         /* real backbuffer size when it differs from the game's (0 = same) */
+extern int g_gameW, g_gameH;          /* size the game object is told (0 = untouched) */
+extern void *g_game;                  /* sh3.exe game object */
+extern char g_menuPath[MAX_PATH];     /* menu layout file the game loaded */
+extern void *g_curCam;                /* camera inside sCamera::SetActive */
+extern void *g_rtCam;                 /* widened camera rendering into GameRenderTarget */
+extern float g_rtK;
+extern int g_inSceneBlit;             /* inside sh3.exe!SH3_SCENE_BLIT */
+extern int g_probeRemapped;           /* last sun probe copy came from the backbuffer and was remapped */
+extern IDirect3DSurface9 *g_bbSurf;   /* real backbuffer surface (pointer only, for comparisons) */
+
+/* window.c */
+int from_exe(void *ra);
+int dest_rect(RECT *d);
+void apply_clip(void);
+void install_window_hooks(void);
+/* focus.c */
+void install_focus_hooks(void);
+void hook_dsound(void);
+/* device.c */
+void sh3fix_proxy_ready(void);
+/* widescreen.c */
+int ws_on(void);
+float ws_k(void);
+float wide_cam_k(void *cam);
+void wide_cam_set(void *cam, float k);
+int is_pillar(void *cam);
+void ws_map_viewport(const D3DVIEWPORT9 *v, D3DVIEWPORT9 *o);
+void install_widescreen_hooks(void);
+/* interface.c */
+void ui_enter(void);
+void ui_leave(void);
+void install_interface_hooks(void);
+void slideouts_to_edge(void);
+/* sun.c */
+void install_sun_hooks(void);
+void sun_hook_device(void **vt);
+/* gamesize.c */
+void install_game_size_hooks(void);
+const char *menu_path(void);
+void msgpage_centre(void);
+void install_dialog_cursor_fix(void);
+/* loadscreen.c */
+void loadscreen_hook_device(void **vt);
+/* loading.c */
+int loading_skip_present(void);
+/* dxt.c */
+void dxt_encode(D3DFORMAT fmt, const BYTE *src, int srcPitch, int w, int h, BYTE *dst, int dstPitch, int alpha1);
+int dxt_encode_mt(D3DFORMAT fmt, const BYTE *src, int srcPitch, int w, int h, BYTE *dst, int dstPitch, int alpha1);   /* threads used */
+BYTE *dxt_to_bgra(const BYTE *src, D3DFORMAT fmt, int pitch, int x0, int y0, int w, int h, int *hasAlpha);
+void dxt_box_half(const BYTE *src, int w, int h, BYTE *dst, int *w2, int *h2);
+void loading_binding_report(void);
+void install_loading_hooks(void);
+#endif

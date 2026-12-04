@@ -1,0 +1,395 @@
+// main.c - DllMain, config, log, hook helpers, crash log. See sh3fix.h for the module map and docs/sh3fix.md.
+// Sh3Fix's DllMain runs at process start (Kernel.dll's static d3d9 import), under the loader lock: only hooks and
+// logging here, no LoadLibrary (proxy.c loads the system d3d9 on the game's first Direct3DCreate9 call).
+#include "sh3fix.h"
+
+Config cfg;
+UINT_PTR g_kernel;
+
+/* Marker export. build.ps1 recognises our d3d9.dll by this name (anything else is renamed away as SH3 Enhancer's), and
+   the archived sh3fix.act (src/Sh3FixLegacy) switches itself off when the loaded d3d9.dll has it. */
+__declspec(dllexport) int SH3FixBuild(void) { return 2; }
+
+/* ---------- log ---------- */
+CRITICAL_SECTION g_lock;
+FILE *g_log;
+LARGE_INTEGER g_qpf, g_t0;
+
+void slog(const char *fmt, ...) {
+    if (!g_log) return;
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    EnterCriticalSection(&g_lock);
+    fprintf(g_log, "[%10.1f] ", (double)(t.QuadPart - g_t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart);
+    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fputc('\n', g_log); fflush(g_log);
+    LeaveCriticalSection(&g_lock);
+}
+
+int seen_first(void *table, int *n, int cap, const void *key, size_t size) {
+    BYTE *t = (BYTE *)table;
+    for (int i = 0; i < *n; i++) if (!memcmp(t + (size_t)i * size, key, size)) return 0;
+    if (*n >= cap) return 0;
+    memcpy(t + (size_t)(*n)++ * size, key, size);
+    return 1;
+}
+
+/* ---------- config ---------- */
+static float ini_float(const char *sec, const char *key, float def, const char *ini) {
+    char b[64];
+    GetPrivateProfileStringA(sec, key, "", b, sizeof b, ini);
+    char *e; double v = strtod(b, &e);
+    return e == b ? def : (float)v;
+}
+static int ini_bool(const char *sec, const char *key, int def, const char *ini) {
+    char b[16];
+    GetPrivateProfileStringA(sec, key, "", b, sizeof b, ini);
+    if (!b[0]) return def;
+    return !lstrcmpiA(b, "true") || !lstrcmpiA(b, "yes") || atoi(b) != 0;
+}
+static void path_next_to(HINSTANCE self, const char *name, char *out) {
+    char *slash;
+    GetModuleFileNameA(self, out, MAX_PATH);
+    slash = strrchr(out, '\\');
+    lstrcpyA(slash ? slash + 1 : out, name);
+}
+
+/* [Display] Monitor: which monitor the borderless window covers (and whose size output scaling and widescreen use).
+   "0" or empty = the primary monitor; a number N = the monitor named \\.\DISPLAYN; anything else = a device name,
+   with or without the \\.\ prefix, compared case-insensitively. Every monitor is logged at start-up. */
+int monitor_matches(const char *want, const char *dev) {
+    if (!want || !dev) return 0;
+    while (*want == ' ') want++;
+    if (!*want) return 0;
+    if (!strncmp(dev, "\\\\.\\", 4)) dev += 4;
+    if (!strncmp(want, "\\\\.\\", 4)) want += 4;
+    char *e; long n = strtol(want, &e, 10);
+    while (*e == ' ') e++;
+    if (e != want && !*e) {                                   /* a number: DISPLAYN */
+        if (n <= 0 || _strnicmp(dev, "DISPLAY", 7)) return 0;
+        char *de; long dn = strtol(dev + 7, &de, 10);
+        return de != dev + 7 && !*de && dn == n;
+    }
+    size_t l = strlen(want);
+    while (l && want[l - 1] == ' ') l--;
+    return l == strlen(dev) && !_strnicmp(want, dev, l);
+}
+typedef struct { const char *want; int found, primaryFound; RECT r, primary; char dev[CCHDEVICENAME], primaryDev[CCHDEVICENAME]; } MonPick;
+static BOOL CALLBACK pick_monitor_cb(HMONITOR m, HDC dc, LPRECT rc, LPARAM lp) {
+    (void)dc; (void)rc;
+    MonPick *p = (MonPick *)lp;
+    MONITORINFOEXA mi; mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoA(m, (MONITORINFO *)&mi)) return TRUE;
+    int primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    slog("monitor %s %ldx%ld at %ld,%ld%s", mi.szDevice, mi.rcMonitor.right - mi.rcMonitor.left,
+         mi.rcMonitor.bottom - mi.rcMonitor.top, mi.rcMonitor.left, mi.rcMonitor.top, primary ? " (primary)" : "");
+    if (primary && !p->primaryFound) { p->primaryFound = 1; p->primary = mi.rcMonitor; lstrcpynA(p->primaryDev, mi.szDevice, sizeof p->primaryDev); }
+    if (!p->found && monitor_matches(p->want, mi.szDevice)) { p->found = 1; p->r = mi.rcMonitor; lstrcpynA(p->dev, mi.szDevice, sizeof p->dev); }
+    return TRUE;
+}
+int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize) {
+    MonPick p; memset(&p, 0, sizeof p); p.want = want;
+    EnumDisplayMonitors(NULL, NULL, pick_monitor_cb, (LPARAM)&p);
+    if (!p.primaryFound) {                                    /* no enumeration: the monitor at 0,0 */
+        POINT origin = {0, 0};
+        MONITORINFOEXA mi; mi.cbSize = sizeof mi;
+        GetMonitorInfoA(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi);
+        p.primary = mi.rcMonitor; lstrcpynA(p.primaryDev, mi.szDevice, sizeof p.primaryDev);
+    }
+    int wantPrimary = !want || !want[0] || (want[0] == '0' && !want[1]);
+    int ok = p.found && !wantPrimary;
+    *r = ok ? p.r : p.primary;
+    lstrcpynA(dev, ok ? p.dev : p.primaryDev, (int)devSize);
+    return ok || wantPrimary;
+}
+
+/* [System] D3D9Dll: the Direct3D 9 runtime to forward to and hook, e.g. DXVK's d3d9.dll in a subfolder
+   (`dxvk\d3d9.dll`, relative to this DLL's folder, or a full path). Empty or unusable (missing, or this DLL itself):
+   System32's d3d9.dll (SysWOW64 for the 32-bit game). */
+int g_altD3d9;
+static int g_exRefused;   /* [System] D3D9Ex=1 switched off because D3D9Dll is set */
+static void resolve_d3d9_dll(HINSTANCE self, const char *ini) {
+    char want[MAX_PATH], full[MAX_PATH], me[MAX_PATH];
+    GetPrivateProfileStringA("System", "D3D9Dll", "", want, MAX_PATH, ini);
+    cfg.d3d9_dll[0] = 0;
+    if (want[0]) {
+        int absolute = want[1] == ':' || (want[0] == '\\' && want[1] == '\\');
+        if (absolute) lstrcpynA(full, want, MAX_PATH); else path_next_to(self, want, full);
+        GetModuleFileNameA(self, me, MAX_PATH);
+        if (GetFileAttributesA(full) != INVALID_FILE_ATTRIBUTES && lstrcmpiA(full, me)) { lstrcpyA(cfg.d3d9_dll, full); g_altD3d9 = 1; }
+    }
+    if (!cfg.d3d9_dll[0]) {
+        GetSystemDirectoryA(cfg.d3d9_dll, MAX_PATH);
+        lstrcatA(cfg.d3d9_dll, "\\d3d9.dll");
+        if (want[0]) slog("D3D9Dll=%s not usable, using %s", want, cfg.d3d9_dll);
+    }
+}
+const char *real_d3d9_path(void) { return cfg.d3d9_dll; }
+
+/* sh3fix.ini next to this DLL. SH3 Enhancer's d3d9.ini is ignored: GWX-KC and OAE use the same [Resolution] and
+   [LoadScreens] values, which are the defaults here. */
+void load_config(HINSTANCE self) {
+    char ini[MAX_PATH];
+    path_next_to(self, "sh3fix.ini", ini);
+#define I(sec, key, def) GetPrivateProfileIntA(sec, key, def, ini)
+    cfg.enabled = I("Display", "Enabled", 1);
+    cfg.block_mode_changes = I("Display", "BlockModeChanges", 1);
+    cfg.borderless = I("Display", "Borderless", 1);
+    cfg.pillarbox = I("Display", "Pillarbox", 1);
+    cfg.clip_cursor = I("Display", "ClipCursor", 1);
+    cfg.dpi_aware = I("Display", "DpiAware", 1);
+    cfg.out_w = I("Display", "OutputWidth", 0);
+    cfg.out_h = I("Display", "OutputHeight", 0);
+    cfg.supersample = I("Display", "Supersample", 1);
+    if (cfg.supersample != 2 && cfg.supersample != 4) cfg.supersample = 1;   /* exact box filter needs powers of two */
+    cfg.game_w = I("Display", "GameWidth", 0);
+    cfg.game_h = I("Display", "GameHeight", 0);
+    cfg.fix_event_camera = I("Display", "FixEventCamera", 1);
+    cfg.fix_dialog_cursor = I("Display", "FixDialogCursor", 1);
+    cfg.no_dialog_warp = I("Display", "NoDialogCursorWarp", 0);
+    cfg.fix_sun_probe = I("Display", "FixSunGlareProbe", 1);
+    cfg.sun_count_scale = I("Display", "SunGlareCountScale", 1);
+    cfg.widescreen = I("Widescreen", "Enabled", 0);
+    cfg.correct_aspect = I("Widescreen", "CorrectAspect", 1);
+    cfg.widen_scene_effects = I("Widescreen", "WidenSceneEffects", 1);
+    cfg.clip_interface = I("Widescreen", "ClipInterface", 0);
+    cfg.widen_overlays = I("Widescreen", "WidenOverlays", 1);
+    cfg.slideouts_to_edge = I("Widescreen", "SlideOutsToEdge", 1);
+    cfg.hide_damage_sprites = I("Widescreen", "HideDamageSprites", 1);
+    cfg.fix_sun_halo = I("Widescreen", "FixSunHalo", 1);
+    cfg.relay_ll_hooks = I("System", "RelayLowLevelHooks", 1);
+    cfg.always_active = I("System", "AlwaysActive", 1);
+    cfg.background_audio = I("System", "BackgroundAudio", 1);
+    cfg.no_power_throttling = I("System", "NoPowerThrottling", 1);
+    resolve_d3d9_dll(self, ini);
+    cfg.d3d9ex = I("System", "D3D9Ex", 0);
+    if (cfg.d3d9ex < 0 || cfg.d3d9ex > 2) cfg.d3d9ex = 1;   /* 1 = static textures + staging, 2 = dynamic textures */
+    g_exRefused = cfg.d3d9ex && g_altD3d9;   /* Windows' d3d9 only: DXVK keeps managed copies out itself (docs/d3d9ex.md) */
+    if (g_exRefused) cfg.d3d9ex = 0;
+    cfg.flip_model = I("System", "FlipModel", 0) ? 1 : 0;
+    cfg.frame_latency = I("System", "MaxFrameLatency", 0);
+    if (cfg.frame_latency < 0 || cfg.frame_latency > 16) cfg.frame_latency = 0;
+    cfg.ld_max_fps = I("Loading", "LoadScreenMaxFps", 10);
+    cfg.ld_no_tex_compression = I("Loading", "NoTextureCompression", 0);
+    cfg.ld_fast_binding = I("Loading", "FastLateBinding", 1);
+    cfg.ld_fast_dxt = I("Loading", "FastTextureCompression", 1);
+    /* Without any setting: 1920x1080 (GWX-KC and OAE lay out their interface for it) */
+    cfg.disp_w = I("Resolution", "DisplayWidth", 1920);
+    cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
+    cfg.ls_enabled = I("LoadScreens", "Enabled", 1);
+    cfg.debug_log = I("Debug", "Log", 0);
+#undef I
+    cfg.ls_tx = ini_float("LoadScreens", "tx", 0.044f, ini);
+    cfg.ls_ty = ini_float("LoadScreens", "ty", 0.0205f, ini);
+    cfg.ls_sx = ini_float("LoadScreens", "sx", 0.04f, ini);
+    cfg.ls_sy = ini_float("LoadScreens", "sy", 0.02f, ini);
+    cfg.ls_maxscale = ini_bool("LoadScreens", "maxscale", 1, ini);
+    GetPrivateProfileStringA("Display", "Monitor", "0", cfg.monitor, sizeof cfg.monitor, ini);
+    cfg.sun_halo_strength = ini_float("Display", "SunHaloStrength", 1.0f, ini);
+    if (!(cfg.sun_halo_strength >= 0.0f)) cfg.sun_halo_strength = 1.0f;   /* negative or NaN */
+    if (cfg.sun_halo_strength > 10.0f) cfg.sun_halo_strength = 10.0f;
+}
+
+static void log_config(void) {
+    slog("sh3fix loaded: enabled=%d blockModes=%d borderless=%d pillarbox=%d clip=%d dpi=%d output=%dx%d supersample=%d game=%dx%d",
+         cfg.enabled, cfg.block_mode_changes, cfg.borderless, cfg.pillarbox, cfg.clip_cursor, cfg.dpi_aware,
+         cfg.out_w, cfg.out_h, cfg.supersample, cfg.game_w, cfg.game_h);
+    slog("widescreen=%d correctAspect=%d widenSceneEffects=%d clipInterface=%d widenOverlays=%d slideOutsToEdge=%d hideDamageSprites=%d",
+         cfg.widescreen, cfg.correct_aspect, cfg.widen_scene_effects, cfg.clip_interface, cfg.widen_overlays,
+         cfg.slideouts_to_edge, cfg.hide_damage_sprites);
+    slog("alwaysActive=%d backgroundAudio=%d noPowerThrottling=%d relayLowLevelHooks=%d", cfg.always_active,
+         cfg.background_audio, cfg.no_power_throttling, cfg.relay_ll_hooks);
+    slog("d3d9 runtime: %s", cfg.d3d9_dll);
+    if (g_exRefused) slog("D3D9Ex=1 ignored: only for Windows' own d3d9.dll, not with [System] D3D9Dll");
+    if ((cfg.flip_model || cfg.frame_latency) && !cfg.d3d9ex)
+        slog("FlipModel/MaxFrameLatency ignored: they need D3D9Ex=1 (a Direct3D 9Ex device)");
+    else if (cfg.flip_model || cfg.frame_latency)
+        slog("flipModel=%d maxFrameLatency=%d", cfg.flip_model, cfg.frame_latency);
+    if (cfg.d3d9ex) slog("D3D9Ex=%d: the game gets a Direct3D 9Ex device; managed buffers go to the default pool, managed textures %s",
+                         cfg.d3d9ex, cfg.d3d9ex == 1 ? "become static default textures filled through staging copies" : "become dynamic default textures");
+    slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
+         cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
+    slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
+         cfg.fix_event_camera, cfg.fix_dialog_cursor, cfg.no_dialog_warp, cfg.sun_halo_strength, cfg.monitor);
+    slog("loading-screen refit %s: tx=%.4f ty=%.4f sx=%.4f sy=%.4f maxscale=%d", cfg.ls_enabled ? "on" : "off",
+         cfg.ls_tx, cfg.ls_ty, cfg.ls_sx, cfg.ls_sy, cfg.ls_maxscale);
+}
+
+/* ---------- hook helpers ---------- */
+int readable(const void *p, size_t n) {
+    const BYTE *a = (const BYTE *)p, *end = a + n;
+    while (a < end) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+            return 0;
+        a = (const BYTE *)mi.BaseAddress + mi.RegionSize;
+    }
+    return 1;
+}
+
+int hook_checked(const char *what, void *addr, const void *prologue, size_t n, int retOff, const void *ret, size_t retN,
+                 void *detour, void *orig) {
+    BYTE *p = (BYTE *)addr;
+    if (!readable(p, n) || memcmp(p, prologue, n) ||
+        (ret && (!readable(p + retOff, retN) || memcmp(p + retOff, ret, retN)))) {
+        slog("%s: code at %p not recognised, left alone", what, addr);
+        return 0;
+    }
+    MH_STATUS s = MH_CreateHook(p, detour, (void **)orig);
+    slog("%s hook %s", what, MH_StatusToString(s));
+    return s == MH_OK;
+}
+
+int patch_checked(const char *what, void *addr, const void *expect, const void *repl, size_t n) {
+    BYTE *p = (BYTE *)addr;
+    DWORD old;
+    if (!readable(p, n) || memcmp(p, expect, n)) { slog("%s: code at %p not recognised, left alone", what, addr); return 0; }
+    if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old)) { slog("%s: VirtualProtect failed", what); return 0; }
+    memcpy(p, repl, n);
+    VirtualProtect(p, n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, n);
+    slog("%s: patched", what);
+    return 1;
+}
+
+MH_STATUS hook_export(HMODULE m, const char *sym, void *detour, void *orig) {
+    void *p = m ? (void *)GetProcAddress(m, sym) : NULL;
+    return p ? MH_CreateHook(p, detour, (void **)orig) : MH_ERROR_FUNCTION_NOT_FOUND;
+}
+
+/* ---------- memory ---------- */
+/* Private bytes / peak commit (kernel32's K32GetProcessMemoryInfo, looked up so no psapi import is needed) and the
+   address space walk: used (committed + reserved), free, and the largest free block. sh3.exe is large-address-aware,
+   so the limit is 4096 MB on 64-bit Windows. */
+typedef struct { DWORD cb, PageFaultCount; SIZE_T PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage,
+    QuotaPagedPoolUsage, QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage; } PmcEx;
+void log_memory(const char *when) {
+    static BOOL (WINAPI *gpmi)(HANDLE, void *, DWORD);
+    if (!gpmi) gpmi = (BOOL (WINAPI *)(HANDLE, void *, DWORD))GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
+    PmcEx pm = {sizeof pm};
+    int havePm = gpmi && gpmi(GetCurrentProcess(), &pm, sizeof pm);
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    UINT_PTR a = (UINT_PTR)si.lpMinimumApplicationAddress, end = (UINT_PTR)si.lpMaximumApplicationAddress;
+    unsigned long long used = 0, freeb = 0, maxFree = 0;
+    MEMORY_BASIC_INFORMATION mi;
+    while (a < end && VirtualQuery((void *)a, &mi, sizeof mi)) {
+        if (mi.State == MEM_FREE) { freeb += mi.RegionSize; if (mi.RegionSize > maxFree) maxFree = mi.RegionSize; }
+        else used += mi.RegionSize;
+        if ((UINT_PTR)mi.BaseAddress + mi.RegionSize <= a) break;
+        a = (UINT_PTR)mi.BaseAddress + mi.RegionSize;
+    }
+    slog("memory %s: private %lu MB (peak commit %lu MB), address space used %llu MB, free %llu MB, largest free block %llu MB",
+         when, havePm ? (unsigned long)(pm.PrivateUsage >> 20) : 0ul, havePm ? (unsigned long)(pm.PeakPagefileUsage >> 20) : 0ul,
+         used >> 20, freeb >> 20, maxFree >> 20);
+}
+
+/* ---------- crash log ---------- */
+/* Logs the first access violations (module+offset, registers, scene-effect state, return addresses found on the
+   stack) and lets the game's own handling continue. Logging only. */
+static void mod_of(UINT_PTR a, char *out, int n) {
+    HMODULE m = NULL; char path[MAX_PATH], *b;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m &&
+        GetModuleFileNameA(m, path, MAX_PATH)) {
+        b = strrchr(path, '\\');
+        snprintf(out, n, "%s+0x%lx", b ? b + 1 : path, (unsigned long)(a - (UINT_PTR)m));
+    } else snprintf(out, n, "%08lx", (unsigned long)a);
+}
+static LONG CALLBACK crash_veh(EXCEPTION_POINTERS *e) {
+    static LONG count;
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedIncrement(&count) > 3) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *c = e->ContextRecord; char at[96], s[96];
+    mod_of((UINT_PTR)e->ExceptionRecord->ExceptionAddress, at, sizeof at);
+    slog("CRASH access violation at %s (%s 0x%08lx)", at, e->ExceptionRecord->ExceptionInformation[0] ? "write" : "read",
+         (unsigned long)e->ExceptionRecord->ExceptionInformation[1]);
+    slog("  eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx ebp=%08lx esp=%08lx", c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    slog("  state: rtCam=%p rtK=%.3f inSceneBlit=%d curCam=%p", g_rtCam, g_rtK, g_inSceneBlit, g_curCam);
+    log_memory("at crash");
+    UINT_PTR *sp = (UINT_PTR *)c->Esp;
+    /* Raw top of stack: saved registers and arguments of the faulting frames, with a preview where a word points to
+       text (e.g. the names a library lookup was comparing). */
+    for (int i = 0; i < 24 && readable(sp + i, 4); i++) {
+        const char *t = (const char *)sp[i];
+        char pv[40] = "";
+        if (sp[i] >= 0x10000 && readable(t, 4) && t[0] >= 0x20 && t[0] < 0x7f) {
+            int k = 0;
+            while (k < 32 && readable(t + k, 1) && t[k] >= 0x20 && t[k] < 0x7f) { pv[k] = t[k]; k++; }
+            pv[k] = 0;
+            if (k < 3 || (readable(t + k, 1) && t[k] != 0 && k < 32)) pv[0] = 0;   /* not a C string */
+        }
+        slog("  sp+0x%02x = %08lx%s%s%s", i * 4, (unsigned long)sp[i], pv[0] ? " \"" : "", pv, pv[0] ? "\"" : "");
+    }
+    int found = 0;
+    for (int i = 0; i < 512 && found < 16 && readable(sp + i, 4); i++) {
+        UINT_PTR v = sp[i];
+        MEMORY_BASIC_INFORMATION mi;
+        if (v < 0x10000 || !VirtualQuery((void *)v, &mi, sizeof mi) || !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) continue;
+        BYTE *q = (BYTE *)v;   /* return address: preceded by a call (e8 rel32 or ff /2) */
+        if (!readable(q - 6, 6) || !(q[-5] == 0xe8 || q[-6] == 0xff || q[-2] == 0xff || q[-3] == 0xff)) continue;
+        mod_of(v, s, sizeof s);
+        slog("  stack +0x%03x: %s", i * 4, s);
+        found++;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* ---------- setup ---------- */
+static void install(HINSTANCE self) {
+    char path[MAX_PATH];
+    path_next_to(self, "sh3fix.log", path);
+    g_log = fopen(path, "w");
+    load_config(self);
+    log_config();
+    if (!cfg.enabled) return;
+
+    HMODULE exe = GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
+    g_exeLo = (UINT_PTR)exe; g_exeHi = g_exeLo + nt->OptionalHeader.SizeOfImage;
+
+    if (cfg.dpi_aware) {
+        /* Must happen before any window exists; we're loaded before the game window is created. */
+        BOOL (WINAPI *ctx)(HANDLE) = (BOOL (WINAPI *)(HANDLE))GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext");
+        BOOL ok = ctx ? ctx((HANDLE)-4 /* PER_MONITOR_AWARE_V2 */) : SetProcessDPIAware();
+        slog("DPI awareness: %s", ok ? "set" : "failed");
+    }
+
+    /* The game blocks its message loop while loading; without this Windows replaces the borderless window
+       with a "Not Responding" ghost window, which disturbs the taskbar and other windows. */
+    DisableProcessWindowsGhosting();
+
+    char dev[CCHDEVICENAME];
+    int found = pick_monitor(cfg.monitor, &g_mon, dev, sizeof dev);
+    slog("game monitor %s %ldx%ld at %ld,%ld%s", dev, g_mon.right - g_mon.left, g_mon.bottom - g_mon.top, g_mon.left, g_mon.top,
+         found ? "" : " (primary: [Display] Monitor not found)");
+
+    AddVectoredExceptionHandler(0, crash_veh);
+    MH_Initialize();
+    install_window_hooks();
+    install_focus_hooks();
+    install_game_size_hooks();
+    install_dialog_cursor_fix();
+    g_kernel = (UINT_PTR)GetModuleHandleA("Kernel.dll");
+    install_sun_hooks();
+    install_loading_hooks();
+    if (cfg.widescreen && g_kernel) {
+        install_widescreen_hooks();
+        install_interface_hooks();
+    }
+    /* Our Direct3DCreate9 export (proxy.c) hooks the system d3d9 on the game's first call. */
+    slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        InitializeCriticalSection(&g_lock);
+        QueryPerformanceFrequency(&g_qpf); QueryPerformanceCounter(&g_t0);
+        install(inst);
+    } else if (reason == DLL_PROCESS_DETACH && g_log) {
+        ClipCursor(NULL);
+        log_memory("at exit");
+        ex_report();
+        slog("sh3fix unloading");
+        fclose(g_log); g_log = NULL;
+    }
+    return TRUE;
+}
