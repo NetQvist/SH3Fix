@@ -79,6 +79,9 @@ static HWND (WINAPI *o_CreateWindowExA)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, 
 static HWND WINAPI h_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int w, int h,
                                      HWND parent, HMENU menu, HINSTANCE inst, LPVOID param) {
     int isGame = HIWORD((ULONG_PTR)cls) && lstrcmpiA(cls, "3D-Engine") == 0 && !g_hwnd;
+#ifdef SH3FIX_ACT
+    if (isGame) { void install_game_code_hooks(void); install_game_code_hooks(); }   /* main.c */
+#endif
     if (isGame && cfg.borderless) {
         slog("game window requested: style=0x%lx %d,%d %dx%d -> borderless %ld,%ld %ldx%ld", style, x, y, w, h,
              g_mon.left, g_mon.top, g_mon.right - g_mon.left, g_mon.bottom - g_mon.top);

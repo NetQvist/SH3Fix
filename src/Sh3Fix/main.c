@@ -1,5 +1,5 @@
 // main.c - DllMain, config, log, hook helpers, crash log. See sh3fix.h for the module map and docs/sh3fix.md.
-// Sh3Fix's DllMain runs at process start (Kernel.dll's static d3d9 import), under the loader lock: only hooks and
+// Sh3Fix's DllMain runs at process start (Kernel.dll's static d3d9 import; the .act build: sh3.exe's .act loader), under the loader lock: only hooks and
 // logging here, no LoadLibrary (proxy.c loads the system d3d9 on the game's first Direct3DCreate9 call).
 #include "sh3fix.h"
 
@@ -110,6 +110,9 @@ static int g_exRefused;   /* [System] D3D9Ex=1 switched off because D3D9Dll is s
 static void resolve_d3d9_dll(HINSTANCE self, const char *ini) {
     char want[MAX_PATH], full[MAX_PATH], me[MAX_PATH];
     GetPrivateProfileStringA("System", "D3D9Dll", "", want, MAX_PATH, ini);
+#ifdef SH3FIX_ACT
+    if (want[0]) { slog("D3D9Dll=%s: not supported by the SH3Fix.act build yet, using System32's d3d9.dll", want); want[0] = 0; }
+#endif
     cfg.d3d9_dll[0] = 0;
     if (want[0]) {
         int absolute = want[1] == ':' || (want[0] == '\\' && want[1] == '\\');
@@ -382,11 +385,19 @@ static LONG CALLBACK crash_veh(EXCEPTION_POINTERS *e) {
 }
 
 /* ---------- setup ---------- */
+void install_game_code_hooks(void);
 static void install(HINSTANCE self) {
     char path[MAX_PATH];
+#ifdef SH3FIX_ACT
+    /* A SH3Fix proxy build in the game folder loaded first and does the job (and owns sh3fix.log): stay passive. */
+    { int act_should_run(void); if (!act_should_run()) return; }
+#endif
     path_next_to(self, "sh3fix.log", path);
     g_log = fopen(path, "w");
     load_config(self);
+#ifdef SH3FIX_ACT
+    { const char *act_build(void); slog("SH3Fix.act build: %s", act_build()); }
+#endif
     log_config();
     if (!cfg.enabled) return;
 
@@ -413,6 +424,22 @@ static void install(HINSTANCE self) {
     AddVectoredExceptionHandler(0, crash_veh);
     MH_Initialize();
     install_window_hooks();
+#ifdef SH3FIX_ACT
+    { void act_attach(void); act_attach(); }   /* act.c: bottom Direct3DCreate9 hook, SH3 Enhancer neutralised */
+    /* Game-code hooks wait for the game window (window.c, h_CreateWindowExA), so every .act has loaded and patched first and
+       the byte checks see their changes. */
+    slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
+#else
+    install_game_code_hooks();
+    /* Our Direct3DCreate9 export (proxy.c) hooks the system d3d9 on the game's first call. */
+#endif
+}
+
+/* sh3.exe and Kernel.dll code hooks. Proxy: in DllMain. .act: when the game window is created (window.c), after the
+   .act loader and before Init3DEngine, the intro and the menu. */
+void install_game_code_hooks(void) {
+    static int done;
+    if (done++) return;
     install_focus_hooks();
     install_game_size_hooks();
     install_dialog_cursor_fix();
@@ -423,7 +450,6 @@ static void install(HINSTANCE self) {
         install_widescreen_hooks();
         install_interface_hooks();
     }
-    /* Our Direct3DCreate9 export (proxy.c) hooks the system d3d9 on the game's first call. */
     slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
 }
 

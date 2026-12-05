@@ -11,7 +11,8 @@
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
 //   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
-//   proxy.c      the Direct3DCreate9 export
+//   proxy.c      the Direct3DCreate9 export (d3d9.dll build)
+//   act.c        the SH3Fix.act entry: bottom Direct3DCreate9 hook, SH3 Enhancer neutralised (.act build, SH3FIX_ACT)
 // Game addresses and object layouts used here are documented in docs/sh3fix.md, docs/display.md and docs/binaries/.
 #ifndef SH3FIX_H
 #define SH3FIX_H
