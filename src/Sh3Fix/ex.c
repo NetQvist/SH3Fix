@@ -111,6 +111,10 @@ int ex_wanted(void **stack, void *target) {
     if (g_kernel) {
         const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(g_kernel + ((const IMAGE_DOS_HEADER *)g_kernel)->e_lfanew);
         k = ex_wanted_range(stack, 32, g_kernel, g_kernel + nt->OptionalHeader.SizeOfImage, target);
+        if (k && cfg.test_ex_fallback) {
+            slog("D3D9Ex: Direct3DCreate9 from %p: Kernel.dll's call, plain object anyway ([Debug] TestExFallback)", stack[0]);
+            return 0;
+        }
     }
     InterlockedIncrement(&g_exCalls);
     if (k) InterlockedIncrement(&g_exGiven);

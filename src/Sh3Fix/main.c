@@ -177,6 +177,8 @@ void load_config(HINSTANCE self) {
     cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
     cfg.ls_enabled = I("LoadScreens", "Enabled", 1);
     cfg.debug_log = I("Debug", "Log", 0);
+    cfg.test_ex_fallback = I("Debug", "TestExFallback", 0);
+    if (cfg.test_ex_fallback) slog("[Debug] TestExFallback=1: Kernel.dll's Direct3DCreate9 call gets the plain object (tests the D3D9Ex fallback)");
 #undef I
     cfg.ls_tx = ini_float("LoadScreens", "tx", 0.044f, ini);
     cfg.ls_ty = ini_float("LoadScreens", "ty", 0.0205f, ini);
