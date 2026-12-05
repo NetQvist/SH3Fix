@@ -51,6 +51,60 @@ int ex_wanted_range(void **stack, int n, UINT_PTR lo, UINT_PTR hi, void *target)
         if (readable(&stack[i], sizeof *stack) && ex_kernel_call((UINT_PTR)stack[i], lo, hi, target)) return i + 1;
     return 0;
 }
+static volatile LONG g_exCalls, g_exGiven;   /* Direct3DCreate9 calls / those handed the 9Ex object */
+/* "module+0xoffset" for an address, or the bare address outside any module. */
+static void ex_mod_of(const void *a, char *out, int n) {
+    HMODULE m = NULL; char path[MAX_PATH], *b;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m &&
+        GetModuleFileNameA(m, path, MAX_PATH)) {
+        b = strrchr(path, '\\');
+        snprintf(out, n, "%s+0x%lx", b ? b + 1 : path, (unsigned long)((UINT_PTR)a - (UINT_PTR)m));
+    } else snprintf(out, n, "%08lx", (unsigned long)(UINT_PTR)a);
+}
+/* Kernel.dll's import slot for d3d9.dll!Direct3DCreate9 (NULL if not found). */
+static void **ex_kernel_iat(void) {
+    if (!g_kernel) return NULL;
+    BYTE *b = (BYTE *)g_kernel;
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(b + ((const IMAGE_DOS_HEADER *)b)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dd->VirtualAddress) return NULL;
+    for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(b + dd->VirtualAddress); d->Name; d++) {
+        if (_stricmp((const char *)(b + d->Name), "d3d9.dll")) continue;
+        const IMAGE_THUNK_DATA *names = (const IMAGE_THUNK_DATA *)(b + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        void **iat = (void **)(b + d->FirstThunk);
+        for (int i = 0; names[i].u1.AddressOfData; i++)
+            if (!(names[i].u1.Ordinal & IMAGE_ORDINAL_FLAG) &&
+                !strcmp((const char *)((const IMAGE_IMPORT_BY_NAME *)(b + names[i].u1.AddressOfData))->Name, "Direct3DCreate9"))
+                return &iat[i];
+    }
+    return NULL;
+}
+/* A rejected call: who called, the return addresses further up, and where Kernel's import slot points (a hook that
+   replaced it makes every Kernel call look foreign). */
+static void ex_log_rejected(void **stack, void *target) {
+    char s[96], line[600]; int n = 0;
+    ex_mod_of(stack[0], s, sizeof s);
+    n += snprintf(line + n, sizeof line - n, "D3D9Ex:   caller %s; return addresses up the stack:", s);
+    for (int i = 1, shown = 0; i < 32 && shown < 6 && n < (int)sizeof line - 64; i++) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!readable(&stack[i], sizeof *stack)) break;
+        void *v = stack[i];
+        if ((UINT_PTR)v < 0x10000 || !VirtualQuery(v, &mi, sizeof mi) || mi.Type != MEM_IMAGE ||
+            !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) continue;
+        ex_mod_of(v, s, sizeof s);
+        n += snprintf(line + n, sizeof line - n, " [%d] %s", i, s);
+        shown++;
+    }
+    slog("%s", line);
+    static LONG iatLogged;
+    if (!InterlockedExchange(&iatLogged, 1)) {
+        void **slot = ex_kernel_iat();
+        if (!slot) { slog("D3D9Ex:   Kernel.dll's import of Direct3DCreate9: not found"); return; }
+        ex_mod_of(*slot, s, sizeof s);
+        slog("D3D9Ex:   Kernel.dll's import slot for Direct3DCreate9 points to %s (%s)", s,
+             *slot == target ? "Sh3Fix's export" : "NOT Sh3Fix's export: replaced by a hook");
+    }
+}
 int ex_wanted(void **stack, void *target) {
     if (!cfg.enabled || !cfg.d3d9ex) return 0;
     int k = 1;
@@ -58,11 +112,17 @@ int ex_wanted(void **stack, void *target) {
         const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(g_kernel + ((const IMAGE_DOS_HEADER *)g_kernel)->e_lfanew);
         k = ex_wanted_range(stack, 32, g_kernel, g_kernel + nt->OptionalHeader.SizeOfImage, target);
     }
+    InterlockedIncrement(&g_exCalls);
+    if (k) InterlockedIncrement(&g_exGiven);
     static LONG logged;
-    if (InterlockedIncrement(&logged) <= 12)
-        slog("D3D9Ex: Direct3DCreate9 from %p: %s", stack[0],
+    if (InterlockedIncrement(&logged) <= 12) {
+        char s[96];
+        ex_mod_of(stack[0], s, sizeof s);
+        slog("D3D9Ex: Direct3DCreate9 from %p (%s): %s", stack[0], s,
              !g_kernel ? "no Kernel.dll loaded, returning the IDirect3D9Ex object"
              : k ? "Kernel.dll's call, returning the IDirect3D9Ex object" : "not Kernel.dll's call, plain object");
+        if (g_kernel && !k) ex_log_rejected(stack, target);
+    }
     if (g_kernel && k > 1) {
         static LONG once;
         if (!InterlockedExchange(&once, 1)) slog("D3D9Ex:   (Kernel.dll's return address %p found %d slots up: hooked by another DLL)", stack[k - 1], k - 1);
@@ -506,6 +566,9 @@ void ex_device_created(IDirect3DDevice9 *dev, void **vt) {
     if (x) ((IUnknown *)x)->lpVtbl->Release((IUnknown *)x);
     slog("D3D9Ex: the game's device %s", g_exDevice ? "is a 9Ex device: managed textures and buffers go to the default pool"
                                                       : "is not a 9Ex device: pools unchanged");
+    if (!g_exDevice)
+        slog("D3D9Ex:   %ld Direct3DCreate9 calls, %ld got the 9Ex object (%s); see the \"Direct3DCreate9 from\" lines above",
+             g_exCalls, g_exGiven, !g_exGiven ? "Kernel.dll's call was never recognised" : "the device came from a plain object anyway");
     if (!g_exDevice || o_ExCreateTexture) return;
     MH_STATUS s[6] = {
         MH_CreateHook(vt[23], (void *)h_ExCreateTexture, (void **)&o_ExCreateTexture),
