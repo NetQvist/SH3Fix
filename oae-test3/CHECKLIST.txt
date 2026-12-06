@@ -6,7 +6,7 @@ Send reports to: [WHERE TO SEND REPORTS]
 
 Once, tell us about your PC
 ---------------------------
-- Windows version (10 or 11)
+- Windows version (10 or 11), or Linux with Wine/Proton (which version)
 - Graphics card and driver version (NVIDIA, AMD or Intel; we have only seen NVIDIA so far, so others matter most)
 - Monitor resolution, refresh rate and Windows scaling (100 %, 125 %, 150 % ...), and how many monitors
 - Anything else in the game folder that hooks the game: ReShade, DXVK, other .act or .dll mods beyond OAE
@@ -40,7 +40,11 @@ For each: does the picture come back by itself, without pressing anything? Does 
 - The event camera (the small view that follows torpedoes and ships) fits its frame.
 - Yes/No boxes are centred and the cursor lands on the button.
 - Periscope or UZO: after leaving it, where is the cursor? (We are looking for the cursor landing on the Fire button.)
-- Ctrl+F11 screenshot: does a picture appear where SH3 normally saves them, and does it look right?
+- Ctrl+F11 screenshot, in the menu, on the bridge, in the periscope and on the map: does each press make exactly
+  one PNG in the game folder's "Screenshots" folder? Is it your monitor's size, does it show the whole picture
+  (nothing zoomed in or cut off, no black bars), and does the game hitch when you press it? Send one or two.
+- NVIDIA users: also take a screenshot with the NVIDIA overlay (Alt+F1) in the same place, and send both, so we can
+  compare them. Is the overlay's picture zoomed in?
 - Anything that flickers, is black, is cut off or is in the wrong place.
 
 Optional A: FlipModel (only after section 2 and 3 went fine)

@@ -14,6 +14,18 @@ This build also has two experimental features switched on, and they are what we 
   out-of-memory crashes in heavy missions less likely.
 - Faster loading: fewer loading-screen redraws, a faster texture compressor, and faster object lookups while loading.
 
+Changed in v2
+-------------
+- Screenshots: Ctrl+F11 is now SH3Fix's own. Each press saves one PNG of the picture as you see it, at the real
+  render size (your monitor's size with the settings below, the full width with Widescreen), in a "Screenshots" folder
+  in the game folder, named SH3_<date>_<time>.png. The game's own BMP is no longer saved. [Screenshot] Enabled=0 in
+  sh3fix.ini gives you the game's old Ctrl+F11 back.
+- sh3fix.ini: [Display] OutputWidth/OutputHeight=-1, so the game is drawn at the largest 16:9 size that fits your
+  monitor (2560x1440 on a 1440p monitor) instead of being drawn at 1920x1080 and scaled up. Set both to 0 for v1's
+  behaviour.
+- The zip also has a fixed FileManager.dll for OAE 2.0 TEST_3 (see "FileManager.dll" below). It is separate from
+  SH3Fix.
+
 Unlike SH3Fix's normal d3d9.dll, this build is a SH3Fix.act. The game loads it by itself, so you don't need to replace
 or rename SH3 Enhancer's d3d9.dll: SH3Fix switches Enhancer off from inside the game.
 
@@ -46,5 +58,20 @@ Change one thing at a time in sh3fix.ini (open it with Notepad), start the game 
 1. [System] D3D9Ex=0
 2. [Loading] FastLateBinding=0, then FastTextureCompression=0, then LoadScreenMaxFps=0
 3. Remove SH3Fix.act (the game is then back to normal).
+
+FileManager.dll (separate from SH3Fix)
+--------------------------------------
+The zip's "OAE TEST_3 FileManager fix" folder holds a FileManager.dll that fixes a crash in OAE 2.0 TEST_3: the game
+crashes reading an ini file that has a section without a name (seen with NPT_Ge). It is OAE TEST_3's own
+FileManager.dll with the same 14-byte fix GWX's FileManager.dll has. It is not part of SH3Fix, and SH3Fix doesn't need
+it: please say in reports whether you had it installed, so a crash gets reported against the right part.
+
+Only for OAE 2.0 TEST_3. Install:
+1. Close the game, and make a backup of <game folder>\FileManager.dll.
+2. Check it is TEST_3's: its SHA-256 (in PowerShell: Get-FileHash FileManager.dll) must be
+   0d7d58fa07e9cfc5eb159b0d50243f740ac657363024356991339037932186fa. If it isn't, don't replace it.
+3. Copy FileManager.dll from the zip over it (or use JSGME with that folder). The new one's SHA-256 is
+   0a4e5963168fa8d407d8cadf207dac1425b9e9233ebfa2977fcf0ba1c8c1c29d.
+To undo it, put your backup back.
 
 See CHECKLIST.txt for what to test.
