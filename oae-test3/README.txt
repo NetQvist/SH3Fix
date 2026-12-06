@@ -14,12 +14,30 @@ This build also has two experimental features switched on, and they are what we 
   out-of-memory crashes in heavy missions less likely.
 - Faster loading: fewer loading-screen redraws, a faster texture compressor, and faster object lookups while loading.
 
+Changed in v3
+-------------
+- Screenshots: the key is now Print Screen instead of Ctrl+F11. While the game is in front, SH3Fix takes Print
+  Screen (alone or with Alt, Ctrl, Shift or the Windows key) for itself: one press saves one PNG in the "Screenshots"
+  folder, and Windows does nothing with it (no Snipping Tool, no copy to the clipboard, no Win+Print Screen file).
+  When another program is in front, Print Screen works as usual.
+- A short, quiet tick tells you each screenshot was taken. It plays as soon as the picture is captured; the file is
+  written a moment later. [Screenshot] Sound=0 in sh3fix.ini turns the tick off.
+- Ctrl+F11 now does nothing. [Screenshot] Enabled=0 in sh3fix.ini turns SH3Fix's screenshots off: Print Screen goes
+  back to Windows and Ctrl+F11 back to the game's own BMP.
+
+To do this, SH3Fix watches the Print Screen key while the game is running (a keyboard hook). Some antivirus tools
+warn about programs that do that. It acts only on Print Screen, and only while the game is in front.
+
+On Linux (Wine/Proton): if your desktop (GNOME, KDE and others) uses Print Screen for its own screenshot tool, the
+game never sees the key and you get the desktop's screenshot, not SH3Fix's. To get SH3Fix's, unbind Print Screen in
+your desktop's keyboard shortcut settings while you play.
+
 Changed in v2
 -------------
-- Screenshots: Ctrl+F11 is now SH3Fix's own. Each press saves one PNG of the picture as you see it, at the real
-  render size (your monitor's size with the settings below, the full width with Widescreen), in a "Screenshots" folder
-  in the game folder, named SH3_<date>_<time>.png. The game's own BMP is no longer saved. [Screenshot] Enabled=0 in
-  sh3fix.ini gives you the game's old Ctrl+F11 back.
+- Screenshots: Ctrl+F11 became SH3Fix's own (in v3 it moved to Print Screen, see above). Each press saves one PNG of
+  the picture as you see it, at the real render size (your monitor's size with the settings below, the full width
+  with Widescreen), in a "Screenshots" folder in the game folder, named SH3_<date>_<time>.png. The game's own BMP is
+  no longer saved.
 - sh3fix.ini: [Display] OutputWidth/OutputHeight=-1, so the game is drawn at the largest 16:9 size that fits your
   monitor (2560x1440 on a 1440p monitor) instead of being drawn at 1920x1080 and scaled up. Set both to 0 for v1's
   behaviour.
