@@ -179,6 +179,7 @@ void load_config(HINSTANCE self) {
     cfg.disp_w = I("Resolution", "DisplayWidth", 1920);
     cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
     cfg.ls_enabled = I("LoadScreens", "Enabled", 1);
+    cfg.shot_enabled = I("Screenshot", "Enabled", 1);
     cfg.debug_log = I("Debug", "Log", 0);
     cfg.test_ex_fallback = I("Debug", "TestExFallback", 0);
     if (cfg.test_ex_fallback) slog("[Debug] TestExFallback=1: Kernel.dll's Direct3DCreate9 call gets the plain object (tests the D3D9Ex fallback)");
@@ -189,6 +190,7 @@ void load_config(HINSTANCE self) {
     cfg.ls_sy = ini_float("LoadScreens", "sy", 0.02f, ini);
     cfg.ls_maxscale = ini_bool("LoadScreens", "maxscale", 1, ini);
     GetPrivateProfileStringA("Display", "Monitor", "0", cfg.monitor, sizeof cfg.monitor, ini);
+    GetPrivateProfileStringA("Screenshot", "Folder", "Screenshots", cfg.shot_folder, sizeof cfg.shot_folder, ini);
     cfg.sun_halo_strength = ini_float("Display", "SunHaloStrength", 1.0f, ini);
     if (!(cfg.sun_halo_strength >= 0.0f)) cfg.sun_halo_strength = 1.0f;   /* negative or NaN */
     if (cfg.sun_halo_strength > 10.0f) cfg.sun_halo_strength = 10.0f;
@@ -211,6 +213,7 @@ static void log_config(void) {
         slog("flipModel=%d maxFrameLatency=%d", cfg.flip_model, cfg.frame_latency);
     if (cfg.d3d9ex) slog("D3D9Ex=%d: the game gets a Direct3D 9Ex device; managed buffers go to the default pool, managed textures %s",
                          cfg.d3d9ex, cfg.d3d9ex == 1 ? "become static default textures filled through staging copies" : "become dynamic default textures");
+    slog("screenshot=%d folder=%s", cfg.shot_enabled, cfg.shot_folder);
     slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
          cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
     slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
