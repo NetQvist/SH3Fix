@@ -10,7 +10,7 @@
 //   gamesize.c   game object size, menu layout file, event camera view, centred message box
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
-//   screenshot.c CTRL+F11: the shown frame saved as a PNG (WIC on a worker thread) in [Screenshot] Folder
+//   screenshot.c Print Screen: the shown frame saved as a PNG (WIC on a worker thread) in [Screenshot] Folder, a tick
 //   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
 //   proxy.c      the Direct3DCreate9 export (d3d9.dll build)
 //   act.c        the SH3Fix.act entry: bottom Direct3DCreate9 hook, SH3 Enhancer neutralised (.act build, SH3FIX_ACT)
@@ -51,7 +51,8 @@ typedef struct {
     int ls_enabled, ls_maxscale;
     float ls_tx, ls_ty, ls_sx, ls_sy;
     /* [Screenshot] */
-    int shot_enabled;                         /* CTRL+F11 saves a PNG (screenshot.c); 0 = the game's own BMP */
+    int shot_enabled;                         /* Print Screen saves a PNG (screenshot.c); 0 = the game's own CTRL+F11 BMP */
+    int shot_sound;                           /* Sound: a short tick when a shot is taken */
     char shot_folder[MAX_PATH];               /* Folder: relative to the game folder, or a full path */
     /* [Debug] */
     int debug_log;
@@ -195,6 +196,9 @@ int loading_skip_present(void);
 int shot_enabled(void);
 void shot_request(void);
 void shot_frame(IDirect3DDevice9 *dev, IDirect3DSurface9 *img);
+void shot_key_start(void);
+/* window.c */
+HHOOK set_ll_hook_direct(int id, HOOKPROC proc, HINSTANCE mod);
 /* dxt.c */
 void dxt_encode(D3DFORMAT fmt, const BYTE *src, int srcPitch, int w, int h, BYTE *dst, int dstPitch, int alpha1);
 int dxt_encode_mt(D3DFORMAT fmt, const BYTE *src, int srcPitch, int w, int h, BYTE *dst, int dstPitch, int alpha1);   /* threads used */

@@ -1,8 +1,18 @@
-// screenshot.c - [Screenshot]: CTRL+F11 saves the picture as a PNG in a folder of the game folder.
+// screenshot.c - [Screenshot]: Print Screen saves the picture as a PNG in a folder of the game folder.
 // The game's own CTRL+F11 (sh3.exe Screenshot_SaveBMP, called from its window procedure) locks the backbuffer and
 // saves the game's W x H, so it breaks whenever the real backbuffer isn't the game's size (output scaling,
-// supersampling, widescreen, flip model). Sh3Fix takes the key over in its window subclass (window.c, no game bytes
-// patched) and the game never sees it; [Screenshot] Enabled=0 leaves the key to the game.
+// supersampling, widescreen, flip model). With [Screenshot] Enabled=1 SH3Fix swallows CTRL+F11 in its window subclass
+// (window.c, no game bytes patched), so the game never saves its BMP, and takes shots on Print Screen instead.
+// Enabled=0 leaves CTRL+F11 to the game and Print Screen to Windows.
+//  - Key (its own thread, started when the game window is created): a WH_KEYBOARD_LL hook. While the game window is
+//    the foreground window and not minimised, Print Screen with any modifier is taken: one shot per press (auto-repeat
+//    ignored), and neither the key-down nor the key-up reaches Windows (no Snipping Tool, clipboard copy or
+//    Win+PrtScn file). Otherwise the key goes to Windows as usual. The hook thread only pumps messages, so the game's
+//    loading stalls never hold up the keyboard. Under Wine the hook only sees keys Wine gets: a Linux desktop that
+//    keeps Print Screen for itself takes its own screenshot instead.
+//  - Tick ([Screenshot] Sound=1): a short quiet click made in memory (no file), played with PlaySound as soon as the
+//    frame has been read back and queued, i.e. right after the key press, not after the (slow) write. A shot whose
+//    readback fails, or that is dropped because the queue is full, is silent. winmm is loaded at run time.
 //  - Capture (game thread, device.c present_game): the frame as it is shown, before Present, at the real backbuffer
 //    size: Widescreen's full width, supersampling's downsampled result (the last halving target, without the black
 //    bars ss_downsample may draw around it), never the pillarbox bars (those are only a destination rect). Read back
@@ -19,6 +29,7 @@
 #include "sh3fix.h"
 #define COBJMACROS
 #include <wincodec.h>
+#include <math.h>
 
 /* GUIDs defined here (wincodec.h only declares them; no uuid/windowscodecs import libraries needed) */
 static const GUID kClsidWicFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
@@ -34,7 +45,7 @@ typedef struct {
 } Shot;
 
 #define SHOT_QUEUE 2
-static volatile LONG g_pending;          /* CTRL+F11 pressed, the next presented frame is saved */
+static volatile LONG g_pending;          /* Print Screen pressed, the next presented frame is saved */
 static SYSTEMTIME g_pendingWhen;
 static CRITICAL_SECTION g_qLock;
 static Shot g_queue[SHOT_QUEUE];
@@ -46,7 +57,7 @@ static unsigned g_shots;
 
 int shot_enabled(void) { return cfg.shot_enabled; }
 
-/* window.c: CTRL+F11 went down (first press, not auto-repeat). */
+/* The Print Screen hook: the key went down (first press, not auto-repeat). */
 void shot_request(void) {
     if (InterlockedCompareExchange(&g_pending, 1, 0) == 0) GetLocalTime(&g_pendingWhen);
 }
@@ -246,6 +257,107 @@ static int start_worker(void) {
     return 1;
 }
 
+/* ---------- tick ([Screenshot] Sound) ---------- */
+#ifndef SND_ASYNC
+#define SND_ASYNC 0x0001
+#define SND_NODEFAULT 0x0002
+#define SND_MEMORY 0x0004
+#endif
+#define TICK_RATE 22050
+#define TICK_SAMPLES (TICK_RATE * 60 / 1000)          /* 60 ms */
+static BYTE g_tick[44 + TICK_SAMPLES * 2];            /* a whole mono 16-bit PCM .wav file */
+static BOOL (WINAPI *volatile g_playSound)(LPCWSTR, HMODULE, DWORD);   /* set once the tick is ready */
+
+static void put32(BYTE *p, DWORD v) { p[0] = (BYTE)v; p[1] = (BYTE)(v >> 8); p[2] = (BYTE)(v >> 16); p[3] = (BYTE)(v >> 24); }
+static void put16(BYTE *p, WORD v) { p[0] = (BYTE)v; p[1] = (BYTE)(v >> 8); }
+
+/* Key thread, at start: builds the click (a 2.2 kHz ping with a little 1.1 kHz body, 1.5 ms attack, ~10 ms decay,
+   peak about -14 dBFS) and loads winmm. Any failure is logged once and the shots stay silent. */
+static void tick_init(void) {
+    BYTE *h = g_tick;
+    memcpy(h, "RIFF", 4); put32(h + 4, sizeof g_tick - 8); memcpy(h + 8, "WAVEfmt ", 8);
+    put32(h + 16, 16); put16(h + 20, 1); put16(h + 22, 1); put32(h + 24, TICK_RATE); put32(h + 28, TICK_RATE * 2);
+    put16(h + 32, 2); put16(h + 34, 16); memcpy(h + 36, "data", 4); put32(h + 40, TICK_SAMPLES * 2);
+    for (int i = 0; i < TICK_SAMPLES; i++) {
+        double t = (double)i / TICK_RATE;
+        double env = (1.0 - exp(-t / 0.0015)) * exp(-t / 0.010);
+        double v = 0.2 * env * (0.75 * sin(2.0 * 3.14159265358979 * 2200.0 * t) + 0.25 * sin(2.0 * 3.14159265358979 * 1100.0 * t));
+        put16(h + 44 + i * 2, (WORD)(SHORT)lrint(v * 32767.0));
+    }
+    HMODULE wm = LoadLibraryW(L"winmm.dll");
+    BOOL (WINAPI *ps)(LPCWSTR, HMODULE, DWORD) = wm ? (BOOL (WINAPI *)(LPCWSTR, HMODULE, DWORD))GetProcAddress(wm, "PlaySoundW") : NULL;
+    if (!ps) { slog("screenshot: no tick (winmm.dll PlaySoundW not available, error %lu)", GetLastError()); return; }
+    g_playSound = ps;
+}
+
+/* Game thread, right after a shot is queued: returns at once, the sound plays on winmm's own thread. */
+static void tick_play(void) {
+    BOOL (WINAPI *ps)(LPCWSTR, HMODULE, DWORD) = g_playSound;
+    if (cfg.shot_sound && ps) ps((LPCWSTR)g_tick, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+/* ---------- Print Screen: low-level keyboard hook on its own thread ---------- */
+static volatile LONG g_keyStarted;
+static int g_prtHeld;   /* hook thread only: a Print Screen press was taken, its key-up is swallowed too */
+
+/* The game window is the foreground window (or owns it, e.g. its message box) and isn't minimised. */
+static int game_in_front(void) {
+    HWND fg = GetForegroundWindow();
+    return g_hwnd && fg && (fg == g_hwnd || GetAncestor(fg, GA_ROOTOWNER) == g_hwnd) && !IsIconic(g_hwnd);
+}
+
+/* With Win or Alt held, swallowing Print Screen leaves Windows seeing a lone Win (opens Start) or Alt (menu mode)
+   press. An unassigned key in between (VK 0xE8) tells it another key was used, as AutoHotkey does. */
+static void mask_modifier(void) {
+    INPUT in[2];
+    memset(in, 0, sizeof in);
+    in[0].type = in[1].type = INPUT_KEYBOARD;
+    in[0].ki.wVk = in[1].ki.wVk = 0xE8;
+    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, in, sizeof in[0]);
+}
+
+static LRESULT CALLBACK prt_hook(int code, WPARAM msg, LPARAM l) {
+    const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)l;
+    if (code == HC_ACTION && k->vkCode == VK_SNAPSHOT) {
+        int down = !(k->flags & LLKHF_UP);
+        if (down && game_in_front()) {
+            if (!g_prtHeld) {
+                g_prtHeld = 1;
+                shot_request();
+                if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN) | GetAsyncKeyState(VK_MENU)) & 0x8000) mask_modifier();
+            }
+            return 1;
+        }
+        if (!down && g_prtHeld) { g_prtHeld = 0; return 1; }
+    }
+    return CallNextHookEx(NULL, code, msg, l);
+}
+
+static DWORD WINAPI key_thread(LPVOID unused) {
+    (void)unused;
+    HMODULE self = NULL;
+    MSG m;
+    PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE);   /* create the message queue */
+    if (cfg.shot_sound) tick_init();
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)prt_hook, &self);
+    HHOOK h = set_ll_hook_direct(WH_KEYBOARD_LL, prt_hook, self);
+    if (!h) { slog("screenshot: Print Screen hook not installed (error %lu), no screenshots", GetLastError()); return 0; }
+    slog("screenshot: Print Screen hook installed on thread %lu, tick %s", GetCurrentThreadId(),
+         !cfg.shot_sound ? "off" : g_playSound ? "on" : "unavailable");
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+    UnhookWindowsHookEx(h);
+    return 0;
+}
+
+/* window.c, when the game window is created: starts the key thread once (only with Enabled=1). */
+void shot_key_start(void) {
+    if (!cfg.shot_enabled || InterlockedExchange(&g_keyStarted, 1)) return;
+    HANDLE t = CreateThread(NULL, 0, key_thread, NULL, 0, NULL);
+    if (!t) { slog("screenshot: key thread not created (error %lu), no screenshots", GetLastError()); return; }
+    CloseHandle(t);
+}
+
 /* ---------- game thread: readback ---------- */
 /* Copies one row of the locked surface into 24-bit BGR. Returns 0 for formats it doesn't know. */
 static int row_to_bgr(D3DFORMAT f, const BYTE *src, BYTE *dst, UINT w) {
@@ -277,7 +389,7 @@ static int row_to_bgr(D3DFORMAT f, const BYTE *src, BYTE *dst, UINT w) {
 }
 
 /* device.c present_game, before Present: img is the surface holding the frame as shown (the last supersampling
-   halving target), or NULL for the backbuffer. Does nothing unless CTRL+F11 was pressed. */
+   halving target), or NULL for the backbuffer. Does nothing unless Print Screen was pressed. */
 void shot_frame(IDirect3DDevice9 *dev, IDirect3DSurface9 *img) {
     if (!cfg.shot_enabled || !g_pending) return;
     InterlockedExchange(&g_pending, 0);
@@ -325,4 +437,5 @@ out:
     g_queue[g_qCount++] = s;
     LeaveCriticalSection(&g_qLock);
     SetEvent(g_qEvent);
+    tick_play();
 }

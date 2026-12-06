@@ -72,12 +72,10 @@ static LRESULT CALLBACK fix_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         apply_clip();
         break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        /* [Screenshot]: CTRL+F11 is Sh3Fix's (screenshot.c). The game never sees it, so its own BMP isn't saved; its
-           other caller of Screenshot_SaveBMP (sequence capture) is left alone. Auto-repeats are swallowed too. */
-        if (w == VK_F11 && shot_enabled() && (GetKeyState(VK_CONTROL) & 0x8000)) {
-            if (!(l & (1 << 30))) shot_request();
-            return 0;
-        }
+        /* [Screenshot]: shots are on Print Screen (screenshot.c). CTRL+F11 is swallowed, auto-repeats too, so the game
+           never saves its own (wrong-size) BMP; its other caller of Screenshot_SaveBMP (sequence capture) is left
+           alone. With Enabled=0 the key goes to the game. */
+        if (w == VK_F11 && shot_enabled() && (GetKeyState(VK_CONTROL) & 0x8000)) return 0;
         break;
     }
     return CallWindowProcA(g_origWndProc, h, m, w, l);
@@ -105,6 +103,7 @@ static HWND WINAPI h_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD s
         g_active = GetForegroundWindow() == r;
         slog("game window %p created", (void *)r);
         if (cfg.background_audio) hook_dsound();
+        shot_key_start();
     }
     return r;
 }
@@ -240,6 +239,12 @@ static HHOOK ll_install(int wide, int id, HOOKPROC proc, HINSTANCE mod, DWORD ti
     slog("SetWindowsHookEx%c(id=%d, tid=%lu) from %s (thread %lu) -> %p", fn, id, tid, name, GetCurrentThreadId(), (void *)h);
     return h;
 }
+/* For SH3Fix's own low-level hook on a thread that pumps its own messages (screenshot.c): installed right there,
+   not relayed and not logged as a caller's. */
+HHOOK set_ll_hook_direct(int id, HOOKPROC proc, HINSTANCE mod) {
+    return (o_SetWindowsHookExW ? o_SetWindowsHookExW : SetWindowsHookExW)(id, proc, mod, 0);
+}
+
 static HHOOK WINAPI h_SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE mod, DWORD tid) {
     return ll_install(0, id, proc, mod, tid, __builtin_return_address(0));
 }
