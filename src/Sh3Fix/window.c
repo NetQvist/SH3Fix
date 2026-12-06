@@ -71,6 +71,14 @@ static LRESULT CALLBACK fix_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SIZE: case WM_MOVE:
         apply_clip();
         break;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        /* [Screenshot]: CTRL+F11 is Sh3Fix's (screenshot.c). The game never sees it, so its own BMP isn't saved; its
+           other caller of Screenshot_SaveBMP (sequence capture) is left alone. Auto-repeats are swallowed too. */
+        if (w == VK_F11 && shot_enabled() && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            if (!(l & (1 << 30))) shot_request();
+            return 0;
+        }
+        break;
     }
     return CallWindowProcA(g_origWndProc, h, m, w, l);
 }

@@ -110,7 +110,9 @@ static void ws_leave(D3DPRESENT_PARAMETERS *p, UINT vw, UINT vh, HRESULT hr) {
 static IDirect3DSurface9 *g_ssTmp[3], *g_ssSave;   /* halving chain; saved backbuffer corner */
 static UINT g_ssSaveW, g_ssSaveH;
 static int g_ssSaved, g_ssWindowShaped;   /* last ss_downsample result has the window's aspect */
+static IDirect3DSurface9 *g_ssImg;        /* last halving target of the last ss_downsample: the image without bars */
 static void ss_release(void) {
+    g_ssImg = NULL;
     for (int i = 0; i < 3; i++) if (g_ssTmp[i]) { IDirect3DSurface9_Release(g_ssTmp[i]); g_ssTmp[i] = NULL; }
     if (g_ssSave) { IDirect3DSurface9_Release(g_ssSave); g_ssSave = NULL; }
     g_ssSaved = 0; g_ssSaveW = g_ssSaveH = 0;
@@ -155,6 +157,7 @@ static int ss_downsample(IDirect3DDevice9 *dev, RECT *outSrc, int fullWindow) {
         if (FAILED(IDirect3DDevice9_StretchRect(dev, src, NULL, g_ssTmp[lvl], NULL, D3DTEXF_LINEAR))) { ok = 0; break; }
         src = g_ssTmp[lvl];
     }
+    g_ssImg = ok && src != bb ? src : NULL;
     UINT rw = w, rh = h, ox = 0, oy = 0;
     g_ssWindowShaped = 0;
     if (ok && fullWindow) {
@@ -350,6 +353,8 @@ static HRESULT present_game(IDirect3DDevice9 *dev, const RECT *src, const RECT *
     /* Another runtime (DXVK) + scaled output + pillarbox: bars go into the backbuffer, Present covers the window. */
     int fullWin = g_altD3d9 && !cfg.widescreen && cfg.pillarbox && (!w || w == g_hwnd);
     if (ws_on() && ss_downsample(dev, &ssr, fullWin)) ssp = &ssr;
+    /* [Screenshot]: the frame as shown, before any Present (the flip chain's buffers are never read) */
+    shot_frame(dev, ssp ? g_ssImg : NULL);
     if (ws_on() && !cfg.widescreen) {
         /* Scaled output: real backbuffer has the game's aspect; present it centred (1:1 when it matches the height). */
         if (fullWin && ssp && g_ssWindowShaped) {
