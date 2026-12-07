@@ -53,6 +53,7 @@ typedef struct {
     float ls_tx, ls_ty, ls_sx, ls_sy;
     /* [Debug] */
     int debug_log;
+    int test_ex_fallback;   /* [Debug] TestExFallback: treat Kernel's Direct3DCreate9 call as foreign (tests device.c's fallback) */
 } Config;
 extern Config cfg;
 void load_config(HINSTANCE self);

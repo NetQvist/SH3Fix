@@ -134,6 +134,7 @@ All three options are **experimental** and off in the shipped file. Turn them on
 | Key | Default | Meaning |
 |---|---|---|
 | `Log` | 0 | 1 = also write diagnostic lines to `sh3fix.log` (each distinct camera setup, viewport and full-screen overlay, widescreen side-area clears), useful for bug reports. 0 = a short log |
+| `TestExFallback` | 0 | With `[System] D3D9Ex` enabled, set this to 1 to give Kernel a plain Direct3D object and exercise the 9Ex device fallback. The result appears in `sh3fix.log`. |
 
 ## Known issues
 - With `Monitor` set to a monitor on a different graphics card than the primary one, Windows copies every frame between the cards (slower; untested).
@@ -147,6 +148,7 @@ All three options are **experimental** and off in the shipped file. Turn them on
 - It remaps the mouse coordinate functions for calls from `sh3.exe`, and corrects the game's hardcoded 1024x768 assumptions for dialogs.
 - The optional faster loading skips most loading-screen presents, makes Kernel's texture loader use 32-bit uncompressed formats instead of compressing to DXT, and answers the late-binding object lookups from an ID index (only "not found" comes from the index; every hit is confirmed by the game's own lookup).
 - With `D3D9Ex`, the device is created through `Direct3DCreate9Ex`; textures the game asks for in the managed pool become default-pool textures, filled from a system-memory copy that is freed after loading, so no copy stays in the game's address space.
+- When Kernel receives a plain Direct3D object, SH3Fix tries to create the game's device from a new 9Ex object. If that fails, SH3Fix uses Kernel's plain object.
 - With `FlipModel`, each frame is copied from the game's own backbuffer into an additional flip-model swap chain of the window's size, which is then presented. The game's own swap chain stays as it was (the game relies on its backbuffer keeping its contents).
 - Output scaling maps the game's viewports onto a larger backbuffer. Supersampling downsamples that backbuffer before presenting the frame.
 - In widescreen, `Kernel.dll`'s camera setup (`sCamera::SetParameters`) gets a wider horizontal field of view while the interface keeps its 1920×1080 layout.

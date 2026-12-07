@@ -181,6 +181,8 @@ void load_config(HINSTANCE self) {
     cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
     cfg.ls_enabled = I("LoadScreens", "Enabled", 1);
     cfg.debug_log = I("Debug", "Log", 0);
+    cfg.test_ex_fallback = I("Debug", "TestExFallback", 0);
+    if (cfg.test_ex_fallback) slog("[Debug] TestExFallback=1: Kernel.dll's Direct3DCreate9 call gets the plain object (tests the D3D9Ex fallback)");
 #undef I
     cfg.ls_tx = ini_float("LoadScreens", "tx", 0.044f, ini);
     cfg.ls_ty = ini_float("LoadScreens", "ty", 0.0205f, ini);
@@ -297,6 +299,53 @@ static void mod_of(UINT_PTR a, char *out, int n) {
         snprintf(out, n, "%s+0x%lx", b ? b + 1 : path, (unsigned long)(a - (UINT_PTR)m));
     } else snprintf(out, n, "%08lx", (unsigned long)a);
 }
+/* 16 bytes of memory per line (only the readable words; "????????" otherwise). */
+static void dump_line(const BYTE *p) {
+    char out[128]; int n = snprintf(out, sizeof out, "    %08lx:", (unsigned long)(UINT_PTR)p);
+    for (int w = 0; w < 4; w++)
+        n += snprintf(out + n, sizeof out - n, readable(p + w * 4, 4) ? " %08lx" : " ????????",
+                      readable(p + w * 4, 4) ? (unsigned long)*(const DWORD *)(p + w * 4) : 0ul);
+    slog("%s", out);
+}
+/* Words in the top stack slots that point to data (not code, not the stack, not text): the objects the faulting
+   frames were working on. Dump 0x20 bytes before and 0x60 from each, so a zeroed field shows its neighbourhood
+   (a lone zeroed pointer vs. a run of zeros or pixel-like bytes from a stray write). An object that looks like
+   SimData's CPlatform (equipment array at +0x38, count at +0x3c) also gets each entry's name pointer (+0x0c). */
+static void crash_dump_objects(const UINT_PTR *sp, int n) {
+    UINT_PTR seen[8]; int ns = 0;
+    for (int i = 0; i < n && ns < 8 && readable(sp + i, 4); i++) {
+        UINT_PTR v = sp[i] & ~(UINT_PTR)3;
+        MEMORY_BASIC_INFORMATION mi;
+        if (v < 0x10000 || !readable((void *)v, 4) || !VirtualQuery((void *)v, &mi, sizeof mi)) continue;
+        if (mi.Type == MEM_IMAGE || (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) continue;
+        if (v >= (UINT_PTR)sp - 0x10000 && v < (UINT_PTR)sp + 0x10000) continue;   /* the stack */
+        const char *t = (const char *)v;
+        if (t[0] >= 0x20 && t[0] < 0x7f && readable(t + 3, 1) && t[1] >= 0x20 && t[1] < 0x7f && t[2] >= 0x20 && t[2] < 0x7f) continue;
+        int dup = 0;
+        for (int k = 0; k < ns; k++) if (seen[k] == v) dup = 1;
+        if (dup) continue;
+        seen[ns++] = v;
+        slog("  object %08lx (sp+0x%02x, region %08lx %s):", (unsigned long)v, i * 4, (unsigned long)(UINT_PTR)mi.AllocationBase,
+             mi.Type == MEM_PRIVATE ? "private" : mi.Type == MEM_MAPPED ? "mapped" : "?");
+        for (int o = -0x20; o < 0x60; o += 16) dump_line((const BYTE *)v + o);
+        if (readable((void *)(v + 0x38), 8)) {
+            const UINT_PTR *arr = *(UINT_PTR *const *)(v + 0x38);
+            LONG cnt = *(const LONG *)(v + 0x3c);
+            if (cnt > 0 && cnt <= 64 && readable(arr, cnt * 4)) {
+                slog("    as CPlatform: %ld equipment entries at %08lx", cnt, (unsigned long)(UINT_PTR)arr);
+                for (LONG k = 0; k < cnt; k++) {
+                    const BYTE *eq = (const BYTE *)arr[k];
+                    if (!readable(eq, 0x20)) { slog("      [%ld] %08lx (unreadable)", k, (unsigned long)(UINT_PTR)eq); continue; }
+                    const char *nm = *(const char *const *)(eq + 0x0c);
+                    char pv[33] = "";
+                    for (int c = 0; c < 32 && nm && readable(nm + c, 1) && nm[c]; c++) { pv[c] = nm[c] >= 0x20 && nm[c] < 0x7f ? nm[c] : '.'; pv[c + 1] = 0; }
+                    slog("      [%ld] %08lx name %08lx \"%s\" slots %ld-%ld", k, (unsigned long)(UINT_PTR)eq, (unsigned long)(UINT_PTR)nm, pv,
+                         *(const LONG *)(eq + 0x10), *(const LONG *)(eq + 0x14));
+                }
+            }
+        }
+    }
+}
 static LONG CALLBACK crash_veh(EXCEPTION_POINTERS *e) {
     static LONG count;
     if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedIncrement(&count) > 3) return EXCEPTION_CONTINUE_SEARCH;
@@ -321,6 +370,7 @@ static LONG CALLBACK crash_veh(EXCEPTION_POINTERS *e) {
         }
         slog("  sp+0x%02x = %08lx%s%s%s", i * 4, (unsigned long)sp[i], pv[0] ? " \"" : "", pv, pv[0] ? "\"" : "");
     }
+    crash_dump_objects(sp, 24);
     int found = 0;
     for (int i = 0; i < 512 && found < 16 && readable(sp + i, 4); i++) {
         UINT_PTR v = sp[i];
