@@ -25,6 +25,25 @@ void slog(const char *fmt, ...) {
     LeaveCriticalSection(&g_lock);
 }
 
+/* A module's export, read from its export table. Not GetProcAddress: in the .act build the Reflection Fix rewrites the
+   .act's IAT entries, and the system d3d9 exports used here are never forwarders (a forwarder gives NULL). */
+void *pe_export(void *module, const char *name) {
+    BYTE *b = (BYTE *)module;
+    if (!b) return NULL;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dd->VirtualAddress) return NULL;
+    IMAGE_EXPORT_DIRECTORY *ex = (IMAGE_EXPORT_DIRECTORY *)(b + dd->VirtualAddress);
+    DWORD *names = (DWORD *)(b + ex->AddressOfNames), *funcs = (DWORD *)(b + ex->AddressOfFunctions);
+    WORD *ords = (WORD *)(b + ex->AddressOfNameOrdinals);
+    for (DWORD i = 0; i < ex->NumberOfNames; i++)
+        if (!strcmp((char *)b + names[i], name)) {
+            DWORD rva = funcs[ords[i]];
+            return rva >= dd->VirtualAddress && rva < dd->VirtualAddress + dd->Size ? NULL : b + rva;
+        }
+    return NULL;
+}
+
 int seen_first(void *table, int *n, int cap, const void *key, size_t size) {
     BYTE *t = (BYTE *)table;
     for (int i = 0; i < *n; i++) if (!memcmp(t + (size_t)i * size, key, size)) return 0;
@@ -183,7 +202,11 @@ void load_config(HINSTANCE self) {
     cfg.shot_sound = I("Screenshot", "Sound", 1);
     cfg.debug_log = I("Debug", "Log", 0);
     cfg.test_ex_fallback = I("Debug", "TestExFallback", 0);
+#ifdef SH3FIX_ACT
+    if (cfg.test_ex_fallback) slog("[Debug] TestExFallback=1: no effect in the .act build, which always uses the D3D9Ex fallback");
+#else
     if (cfg.test_ex_fallback) slog("[Debug] TestExFallback=1: Kernel.dll's Direct3DCreate9 call gets the plain object (tests the D3D9Ex fallback)");
+#endif
 #undef I
     cfg.ls_tx = ini_float("LoadScreens", "tx", 0.044f, ini);
     cfg.ls_ty = ini_float("LoadScreens", "ty", 0.0205f, ini);
@@ -294,7 +317,7 @@ void log_memory(const char *when) {
 /* ---------- crash log ---------- */
 /* Logs the first access violations (module+offset, registers, scene-effect state, return addresses found on the
    stack) and lets the game's own handling continue. Logging only. */
-static void mod_of(UINT_PTR a, char *out, int n) {
+void mod_of(UINT_PTR a, char *out, int n) {
     HMODULE m = NULL; char path[MAX_PATH], *b;
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m &&
         GetModuleFileNameA(m, path, MAX_PATH)) {
@@ -427,7 +450,9 @@ static void install(HINSTANCE self) {
 
     AddVectoredExceptionHandler(0, crash_veh);
     MH_Initialize();
+    g_mainTid = GetCurrentThreadId();
     install_window_hooks();
+    install_exit_trace();
 #ifdef SH3FIX_ACT
     { void act_attach(void); act_attach(); }   /* act.c: bottom Direct3DCreate9 hook, SH3 Enhancer neutralised */
     /* Game-code hooks wait for the game window (window.c, h_CreateWindowExA), so every .act has loaded and patched first and

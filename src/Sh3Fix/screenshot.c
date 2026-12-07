@@ -45,7 +45,7 @@ typedef struct {
 } Shot;
 
 #define SHOT_QUEUE 2
-static volatile LONG g_pending;          /* Print Screen pressed, the next presented frame is saved */
+static volatile LONG g_pending;          /* Print Screen pressed, the next presented frame is saved: 0 none, 2 being set, 1 set */
 static SYSTEMTIME g_pendingWhen;
 static CRITICAL_SECTION g_qLock;
 static Shot g_queue[SHOT_QUEUE];
@@ -59,7 +59,9 @@ int shot_enabled(void) { return cfg.shot_enabled; }
 
 /* The Print Screen hook: the key went down (first press, not auto-repeat). */
 void shot_request(void) {
-    if (InterlockedCompareExchange(&g_pending, 1, 0) == 0) GetLocalTime(&g_pendingWhen);
+    if (InterlockedCompareExchange(&g_pending, 2, 0) != 0) return;   /* a shot is already waiting */
+    GetLocalTime(&g_pendingWhen);
+    InterlockedExchange(&g_pending, 1);   /* the game thread sees the request only with its time written */
 }
 
 static double ms_since(LARGE_INTEGER t0) {
@@ -299,6 +301,7 @@ static void tick_play(void) {
 /* ---------- Print Screen: low-level keyboard hook on its own thread ---------- */
 static volatile LONG g_keyStarted;
 static int g_prtHeld;   /* hook thread only: a Print Screen press was taken, its key-up is swallowed too */
+static int g_snipHeld;  /* hook thread only: same for a Win+Shift+S press (the S key) */
 
 /* The game window is the foreground window (or owns it, e.g. its message box) and isn't minimised. */
 static int game_in_front(void) {
@@ -317,19 +320,25 @@ static void mask_modifier(void) {
     SendInput(2, in, sizeof in[0]);
 }
 
+/* Win+Shift+S is what the camera key on some keyboards (no Print Screen key) sends as one press. It is taken
+   exactly like Print Screen, so the Snipping Tool overlay never steals focus from the game. */
 static LRESULT CALLBACK prt_hook(int code, WPARAM msg, LPARAM l) {
     const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)l;
-    if (code == HC_ACTION && k->vkCode == VK_SNAPSHOT) {
+    if (code == HC_ACTION && (k->vkCode == VK_SNAPSHOT || k->vkCode == 'S')) {
+        int *held = k->vkCode == VK_SNAPSHOT ? &g_prtHeld : &g_snipHeld;
         int down = !(k->flags & LLKHF_UP);
         if (down && game_in_front()) {
-            if (!g_prtHeld) {
-                g_prtHeld = 1;
-                shot_request();
-                if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN) | GetAsyncKeyState(VK_MENU)) & 0x8000) mask_modifier();
+            int win = (GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000;
+            if (k->vkCode == VK_SNAPSHOT || (win && (GetAsyncKeyState(VK_SHIFT) & 0x8000))) {
+                if (!*held) {
+                    *held = 1;
+                    shot_request();
+                    if (win || (GetAsyncKeyState(VK_MENU) & 0x8000)) mask_modifier();
+                }
+                return 1;
             }
-            return 1;
         }
-        if (!down && g_prtHeld) { g_prtHeld = 0; return 1; }
+        if (!down && *held) { *held = 0; return 1; }
     }
     return CallNextHookEx(NULL, code, msg, l);
 }
@@ -391,8 +400,9 @@ static int row_to_bgr(D3DFORMAT f, const BYTE *src, BYTE *dst, UINT w) {
 /* device.c present_game, before Present: img is the surface holding the frame as shown (the last supersampling
    halving target), or NULL for the backbuffer. Does nothing unless Print Screen was pressed. */
 void shot_frame(IDirect3DDevice9 *dev, IDirect3DSurface9 *img) {
-    if (!cfg.shot_enabled || !g_pending) return;
-    InterlockedExchange(&g_pending, 0);
+    if (!cfg.shot_enabled || g_pending != 1) return;
+    SYSTEMTIME when = g_pendingWhen;
+    InterlockedExchange(&g_pending, 0);   /* after the copy: a new request can't overwrite the time while it's read */
     LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
     if (!start_worker()) return;
     EnterCriticalSection(&g_qLock);
@@ -405,7 +415,7 @@ void shot_frame(IDirect3DDevice9 *dev, IDirect3DSurface9 *img) {
     HRESULT hr = D3D_OK;
     Shot s;
     memset(&s, 0, sizeof s);
-    s.when = g_pendingWhen;
+    s.when = when;
     if (src) IDirect3DSurface9_AddRef(src);
     else if (FAILED(hr = IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &src)) || !src) { src = NULL; fail = "GetBackBuffer"; goto out; }
     D3DSURFACE_DESC dd;

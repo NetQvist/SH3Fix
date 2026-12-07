@@ -119,6 +119,7 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 int readable(const void *p, size_t n);   /* committed, readable memory */
 extern int g_altD3d9;                    /* [System] D3D9Dll in use, e.g. DXVK (main.c) */
 const char *real_d3d9_path(void);       /* the d3d9.dll Sh3Fix forwards to and hooks (main.c) */
+void *pe_export(void *module, const char *name); /* a module's export, read from its export table, not GetProcAddress (main.c) */
 int monitor_matches(const char *want, const char *dev);   /* [Display] Monitor vs a device name (main.c) */
 int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize);   /* 1 = found, else primary */
 void log_memory(const char *when);       /* process memory and 32-bit address space use */
@@ -162,6 +163,12 @@ int from_exe(void *ra);
 int dest_rect(RECT *d);
 void apply_clip(void);
 void install_window_hooks(void);
+/* trace.c: exit trace (who ends the game) */
+extern DWORD g_mainTid;                 /* sh3.exe's main thread (the one that loaded SH3Fix) */
+void install_exit_trace(void);
+void log_callers(void);                 /* logs the modules on this thread's stack, outside SH3Fix */
+const char *thread_tag(void);           /* " (game thread)" on the main thread, else "" */
+void mod_of(UINT_PTR a, char *out, int n);   /* "module+0xoffset" (main.c) */
 /* focus.c */
 void install_focus_hooks(void);
 void hook_dsound(void);

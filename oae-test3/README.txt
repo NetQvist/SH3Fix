@@ -14,6 +14,14 @@ This build also has two experimental features switched on, and they are what we 
   out-of-memory crashes in heavy missions less likely.
 - Faster loading: fewer loading-screen redraws, a faster texture compressor, and faster object lookups while loading.
 
+Changed in v4
+-------------
+- Keyboards without a Print Screen key: Win+Shift+S (what the camera key on such keyboards sends) now takes an
+  SH3Fix screenshot like Print Screen, instead of opening the Snipping Tool over the game.
+- More detail in sh3fix.log: if the game closes on its own, the log now says which program part ended it. It also
+  lists every other mod that uses Direct3D. If your game closes by itself, please send sh3fix.log.
+- Small fixes from a code review, and a fix for a rare start-up race when another mod uses Direct3D at the same time.
+
 Changed in v3
 -------------
 - Screenshots: the key is now Print Screen instead of Ctrl+F11. While the game is in front, SH3Fix takes Print
@@ -25,8 +33,8 @@ Changed in v3
 - Ctrl+F11 now does nothing. [Screenshot] Enabled=0 in sh3fix.ini turns SH3Fix's screenshots off: Print Screen goes
   back to Windows and Ctrl+F11 back to the game's own BMP.
 
-To do this, SH3Fix watches the Print Screen key while the game is running (a keyboard hook). Some antivirus tools
-warn about programs that do that. It acts only on Print Screen, and only while the game is in front.
+To do this, SH3Fix watches the Print Screen and Win+Shift+S keys while the game is running (a keyboard hook). Some
+antivirus tools warn about programs that do that. It acts only on those two, and only while the game is in front.
 
 On Linux (Wine/Proton): if your desktop (GNOME, KDE and others) uses Print Screen for its own screenshot tool, the
 game never sees the key and you get the desktop's screenshot, not SH3Fix's. To get SH3Fix's, unbind Print Screen in

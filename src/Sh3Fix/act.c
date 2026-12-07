@@ -15,7 +15,7 @@
 #include "sh3fix.h"
 
 /* Shown at the top of sh3fix.log. */
-const char *act_build(void) { return "oae-test3 tester (debug 4d844b2 + .act entry), " __DATE__; }
+const char *act_build(void) { return "oae-test3 tester v4 (debug 4d844b2 + .act entry), " __DATE__; }
 
 void sh3fix_proxy_ready(void);      /* device.c */
 const char *real_d3d9_path(void);   /* main.c */
@@ -33,16 +33,7 @@ static void who(void *a, char *out, int n) {
     snprintf(out, n, "%s+0x%lx", s, (unsigned long)((BYTE *)a - (BYTE *)m));
 }
 
-static void *export_of(BYTE *b, const char *name) {
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
-    IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (!dd->VirtualAddress) return NULL;
-    IMAGE_EXPORT_DIRECTORY *ex = (IMAGE_EXPORT_DIRECTORY *)(b + dd->VirtualAddress);
-    DWORD *names = (DWORD *)(b + ex->AddressOfNames), *funcs = (DWORD *)(b + ex->AddressOfFunctions);
-    WORD *ords = (WORD *)(b + ex->AddressOfNameOrdinals);
-    for (DWORD i = 0; i < ex->NumberOfNames; i++) if (!strcmp((char *)b + names[i], name)) return b + funcs[ords[i]];
-    return NULL;
-}
+static void *export_of(BYTE *b, const char *name) { return pe_export(b, name); }
 
 static int has_bytes(BYTE *b, DWORD n, const char *s) {
     DWORD l = (DWORD)strlen(s);
@@ -56,28 +47,31 @@ static IDirect3D9 *WINAPI h_sys(UINT sdk) {
     sh3fix_proxy_ready();   /* hooks the runtime's CreateDevice once (its own Direct3DCreate9 call comes back here) */
     IDirect3D9 *r = o_sys(sdk);
     if (r) who(*(void **)r, v, sizeof v); else strcpy(v, "-");
-    slog("act: System32 Direct3DCreate9(%u) from %s -> %p (vtable in %s)", sdk, a, (void *)r, v);
+    slog("act: System32 Direct3DCreate9(%u) from %s on thread %lu%s -> %p (vtable in %s)", sdk, a, GetCurrentThreadId(),
+         thread_tag(), (void *)r, v);
     return r;
 }
 
 static IDirect3D9 *WINAPI h_enh(UINT sdk) {
     char a[MAX_PATH + 32];
     who(__builtin_return_address(0), a, sizeof a);
-    slog("act: SH3 Enhancer's Direct3DCreate9(%u) from %s: bypassed, the System32 object is returned unwrapped", sdk, a);
+    slog("act: SH3 Enhancer's Direct3DCreate9(%u) from %s on thread %lu%s: bypassed, the System32 object is returned unwrapped",
+         sdk, a, GetCurrentThreadId(), thread_tag());
     return sys_entry(sdk);   /* the hooked System32 export: h_sys */
 }
 
 /* 9 May 2010 build (ticket 13): timestamp/size, export prologue at RVA 0x11E0, keyboard-hook install at RVA 0x6EED
    storing the handle at RVA 0x28000. */
 static int enh_exact(BYTE *b, IMAGE_NT_HEADERS *nt, void *exp) {
+    /* Timestamp and size first: the reads below are at fixed offsets, past the end of a smaller image. */
+    if (nt->FileHeader.TimeDateStamp != 0x4BE696B1 || nt->OptionalHeader.SizeOfImage != 0x36000) return 0;
     UINT_PTR base = (UINT_PTR)b;
     static const BYTE pro[] = {0x53, 0x8b, 0x5c, 0x24, 0x08, 0x56, 0x53, 0xff, 0x15};
     int kb = b[0x6eed] == 0x6a && b[0x6eee] == 0x00 && b[0x6eef] == 0x56 && b[0x6ef0] == 0x68 &&
              *(UINT_PTR *)(b + 0x6ef1) == base + 0x6860 && b[0x6ef5] == 0x6a && b[0x6ef6] == 0x02 &&
              b[0x6ef7] == 0xff && b[0x6ef8] == 0x15 && b[0x6efd] == 0xa3 && *(UINT_PTR *)(b + 0x6efe) == base + 0x28000;
     int ep = !memcmp(b + 0x11e0, pro, sizeof pro);
-    int ts = nt->FileHeader.TimeDateStamp == 0x4BE696B1 && nt->OptionalHeader.SizeOfImage == 0x36000;
-    return kb && ep && ts && exp == (void *)(b + 0x11e0);
+    return kb && ep && exp == (void *)(b + 0x11e0);
 }
 
 static void neutralise_enhancer(void) {

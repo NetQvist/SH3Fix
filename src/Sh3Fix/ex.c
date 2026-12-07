@@ -570,9 +570,13 @@ void ex_device_created(IDirect3DDevice9 *dev, void **vt) {
     if (x) ((IUnknown *)x)->lpVtbl->Release((IUnknown *)x);
     slog("D3D9Ex: the game's device %s", g_exDevice ? "is a 9Ex device: managed textures and buffers go to the default pool"
                                                       : "is not a 9Ex device: pools unchanged");
+#ifdef SH3FIX_ACT
+    if (!g_exDevice) slog("D3D9Ex:   the .act build's CreateDevice fallback gave no 9Ex device; see the D3D9Ex lines above");
+#else
     if (!g_exDevice)
         slog("D3D9Ex:   %ld Direct3DCreate9 calls, %ld got the 9Ex object (%s); see the \"Direct3DCreate9 from\" lines above",
              g_exCalls, g_exGiven, !g_exGiven ? "Kernel.dll's call was never recognised" : "the device came from a plain object anyway");
+#endif
     if (!g_exDevice || o_ExCreateTexture) return;
     MH_STATUS s[6] = {
         MH_CreateHook(vt[23], (void *)h_ExCreateTexture, (void **)&o_ExCreateTexture),
