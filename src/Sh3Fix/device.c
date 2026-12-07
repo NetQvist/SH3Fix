@@ -406,6 +406,35 @@ static void d3d_runtime_range(void *method) {
     g_d3dLo = (UINT_PTR)m; g_d3dHi = g_d3dLo + nt->OptionalHeader.SizeOfImage;
 }
 
+static HRESULT (WINAPI *o_SetSamplerState)(IDirect3DDevice9 *, DWORD, D3DSAMPLERSTATETYPE, DWORD);
+static DWORD g_anisotropy;
+
+static void init_anisotropy(IDirect3DDevice9 *dev) {
+    g_anisotropy = 0;
+    if (!cfg.anisotropic_filtering) return;
+    D3DCAPS9 caps;
+    if (FAILED(IDirect3DDevice9_GetDeviceCaps(dev, &caps)) ||
+            !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) || caps.MaxAnisotropy < 2) {
+        slog("anisotropic filtering: unavailable on this device");
+        return;
+    }
+    DWORD requested = (DWORD)cfg.anisotropic_filtering;
+    g_anisotropy = requested < caps.MaxAnisotropy ? requested : caps.MaxAnisotropy;
+    slog("anisotropic filtering: up to %lux (requested %lux)", g_anisotropy, requested);
+}
+
+static HRESULT WINAPI h_SetSamplerState(IDirect3DDevice9 *dev, DWORD sampler, D3DSAMPLERSTATETYPE state, DWORD value) {
+    /* Upgrade the game's linear minification on pixel samplers. D3D9 resets sampler state on Reset,
+       so supply the degree with each upgrade instead of caching per-sampler state. */
+    if (dev == g_dev && g_anisotropy && sampler < 16 && state == D3DSAMP_MINFILTER && value == D3DTEXF_LINEAR &&
+            !d3d_runtime_call(__builtin_return_address(0)) &&
+            SUCCEEDED(o_SetSamplerState(dev, sampler, D3DSAMP_MAXANISOTROPY, g_anisotropy))) {
+        HRESULT hr = o_SetSamplerState(dev, sampler, state, D3DTEXF_ANISOTROPIC);
+        if (SUCCEEDED(hr)) return hr;
+    }
+    return o_SetSamplerState(dev, sampler, state, value);
+}
+
 static HRESULT WINAPI h_SetRenderTarget(IDirect3DDevice9 *dev, DWORD i, IDirect3DSurface9 *s) {
     if (d3d_runtime_call(__builtin_return_address(0))) return o_SetRenderTarget(dev, i, s);
     if (dev == g_dev && i == 0) g_rtIsBB = (s == g_bbSurf);
@@ -495,10 +524,16 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
                 MH_CreateHook(vt[47], (void *)h_SetViewport, (void **)&o_SetViewport);
                 MH_CreateHook(vt[37], (void *)h_SetRenderTarget, (void **)&o_SetRenderTarget);
                 MH_CreateHook(vt[43], (void *)h_Clear, (void **)&o_Clear);
+                if (cfg.anisotropic_filtering) {
+                    MH_STATUS s = MH_CreateHook((void *)(*out)->lpVtbl->SetSamplerState,
+                                               (void *)h_SetSamplerState, (void **)&o_SetSamplerState);
+                    slog("  SetSamplerState hook: %s", MH_StatusToString(s));
+                }
                 loadscreen_hook_device(vt);
                 sun_hook_device(vt);
                 slog("  device hooks: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
             }
+            if (o_SetSamplerState) init_anisotropy(*out);
             ex_device_created(*out, *(void ***)*out);
             apply_frame_latency(*out);
             if (cfg.flip_model && !g_exDevice) slog("flip model: off (not a 9Ex device)");

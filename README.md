@@ -25,6 +25,7 @@ These are in the code but switched off in the shipped `sh3fix.ini`. They are new
 - **Direct3D 9Ex (experimental)** (`[System] D3D9Ex`): with Windows' own Direct3D 9, SH3Fix can create the game's device as a Direct3D 9Ex device and keep the game's textures and models in graphics-card memory only, instead of also keeping a copy inside the game's 4 GB. In a heavy OneAlex Extended mission (ultrawide, 4× supersampling) the game used 2625 MB instead of ~3260 MB, about as little as with DXVK, without a second runtime. With it, `NoTextureCompression` costs only graphics-card memory (the same mission: 2608 MB with full 32-bit textures). Tested in GWX-KC and OneAlex Extended on an NVIDIA card.
 - **Flip-model presentation (experimental)** (`[System] FlipModel`, `MaxFrameLatency`, both need `D3D9Ex=1`): shows the picture through a flip-model swap chain, so Windows can put the game's frames on screen directly instead of composing the window (like exclusive fullscreen, without the mode switch): lower input lag, synced to the monitor's refresh rate. `MaxFrameLatency=1` stops the CPU from queueing several frames ahead. Tested in OneAlex Extended (menus, loading screens, a mission at the game's 120 fps cap, Alt-Tab).
 - **Higher-resolution rendering and supersampling** (`OutputWidth/OutputHeight`, `Supersample`): keep the game's 1920×1080 layout while rendering a sharper image. Supersampling renders at 2× or 4× the output size per axis before downsampling.
+- **Anisotropic filtering** (`[Display] AnisotropicFiltering`) sharpens textures seen at shallow angles. Set it to 16 to request up to 16×.
 - **Ultrawide (Hor+, experimental)** (`[Widescreen] Enabled`): the 3D view fills the whole screen with a wider field of view, and the interface stays a centred 16:9 block. On top of that:
   - full-screen overlays (the dimming behind dialogs, the underwater tint, the night filter) cover the whole width;
   - panels that slide out from the left edge (the station toolbar, OAE's gauge panel) hide past the real screen edge instead of sitting in the side area;
@@ -72,11 +73,12 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `ClipCursor` | 1 | Keep the mouse inside the game while it is in the foreground |
 | `DpiAware` | 1 | Declare the game DPI-aware |
 
-### `[Display]` — rendering resolution and sun glare
+### `[Display]` — rendering resolution, texture filtering and sun glare
 | Key | Default | Meaning |
 |---|---|---|
 | `OutputWidth` / `OutputHeight` | 0 | Render size at the game's aspect ratio, or `-1` for the largest size that fits the monitor. 0 = the game's size. Ultrawide uses the full monitor instead |
 | `Supersample` | 1 | 1 = off. 2 or 4 render at that multiple per axis, then downsample. Costs GPU time and memory. With DXVK (`[System] D3D9Dll`) and black bars, 1 becomes 2 |
+| `AnisotropicFiltering` | 0 | 0 or 1 = off. 2–16 upgrades linear texture minification up to the device's supported level. Point sampling and the game's magnification and mipmap filters are preserved. |
 | `FixSunGlareProbe` | 1 | Remap the sun-glare probe when the real backbuffer is larger than the game's layout resolution |
 | `SunGlareCountScale` | 1 | Normalise the remapped probe's sample count so higher render resolutions keep the game's glare strength |
 | `SunHaloStrength` | 1 | Brightness of the glow around the sun: 1 = the game's own, 2 = twice as bright, 0 = none (up to 10). The halo takes its colour from the weather and the sun's height, so it is faint in overcast and with a low sun; 2–3 gives a clearer glow there |
