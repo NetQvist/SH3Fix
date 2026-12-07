@@ -131,6 +131,7 @@ void load_config(HINSTANCE self) {
     char ini[MAX_PATH];
     path_next_to(self, "sh3fix.ini", ini);
 #define I(sec, key, def) GetPrivateProfileIntA(sec, key, def, ini)
+    cfg.skip_intro = I("Startup", "SkipIntro", 0);
     cfg.enabled = I("Display", "Enabled", 1);
     cfg.block_mode_changes = I("Display", "BlockModeChanges", 1);
     cfg.borderless = I("Display", "Borderless", 1);
@@ -332,6 +333,14 @@ static LONG CALLBACK crash_veh(EXCEPTION_POINTERS *e) {
 }
 
 /* ---------- setup ---------- */
+static void install_skip_intro(void *call_site) {
+    if (!cfg.skip_intro) return;
+    static const BYTE call[] = {0xff, 0x15, 0x7c, 0xd1, 0x51, 0x00};
+    static const BYTE nops[] = {0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    /* Keep the four cdecl argument pushes. WinMain still removes them in its shared stack cleanup. */
+    patch_checked("SkipIntro", call_site, call, nops, sizeof call);
+}
+
 static void install(HINSTANCE self) {
     char path[MAX_PATH];
     path_next_to(self, "sh3fix.log", path);
@@ -343,6 +352,8 @@ static void install(HINSTANCE self) {
     HMODULE exe = GetModuleHandleA(NULL);
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
     g_exeLo = (UINT_PTR)exe; g_exeHi = g_exeLo + nt->OptionalHeader.SizeOfImage;
+
+    install_skip_intro((void *)SH3_PLAY_INTRO_CALL);
 
     if (cfg.dpi_aware) {
         /* Must happen before any window exists; we're loaded before the game window is created. */

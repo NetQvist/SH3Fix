@@ -18,6 +18,7 @@ Developed and tested with **GWX – Knight's Cross 2.5** and **OneAlex Extended 
 
 ## Optional features (off by default)
 These are in the code but switched off in the shipped `sh3fix.ini`. They are newer or experimental; turn them on one at a time and report problems with `sh3fix.log`.
+- **Skip startup videos** (`[Startup] SkipIntro=1`) skips the logo and intro videos.
 - **Keep running in the background** (`[System] AlwaysActive`, `BackgroundAudio`, `NoPowerThrottling`): when you switch to another window the game keeps full speed and its sound keeps playing, and Windows 11 doesn't throttle it. Keys and mouse in other windows don't reach the game.
 - **Faster loading (experimental)** (`[Loading]`): fewer loading-screen redraws, a fast multi-threaded texture compressor in place of the game's slow one (or, with DXVK, no CPU texture compression at all), and an index for the game's object-reference lookups. Measured in GWX-KC with all three on: game start → menu 20.5 s → 7 s, menu → mission 16.9 s → 4.8 s, Museum 52 s → 16.5 s; in OneAlex Extended a heavy mission loads in ~20 s instead of ~90 s. `NoTextureCompression` keeps those textures in full 32-bit colour, which needs much more memory; use it together with `D3D9Ex` or DXVK (next items). Without DXVK use `FastTextureCompression`, which keeps the game's compressed texture memory: a heavy OneAlex Extended mission loads in ~17 s instead of ~40 s (see [Settings](#loading--faster-loading-all-experimental)).
 - **Run on DXVK (experimental)** (`[System] D3D9Dll`): SH3Fix can pass the game's drawing to another Direct3D 9 runtime, such as [DXVK](https://github.com/doitsujin/dxvk)'s 32-bit `d3d9.dll` (Direct3D 9 on Vulkan), instead of Windows' own. Silent Hunter 3 is a 32-bit program limited to 4 GB of memory, and with Windows' Direct3D 9 a copy of every texture and model sits inside that space. DXVK keeps most of those copies out: in a heavy OneAlex Extended mission the game used ~700 MB less, leaving about 1.5 GB free even with `NoTextureCompression` and 4× supersampling. Tested with DXVK 3.2 in GWX-KC and OneAlex Extended. DXVK can only draw a centred picture with black bars quickly when SH3Fix puts the bars into the image itself, which needs a supersampled image; so with DXVK and black bars, `Supersample=1` is raised to 2 automatically (logged in `sh3fix.log`).
@@ -103,6 +104,12 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `FlipModel` | 0 | **Experimental**, needs `D3D9Ex=1`. 1 = present through a flip-model swap chain (`D3DSWAPEFFECT_FLIPEX`): lower input lag, synced to the monitor's refresh rate. 0 = the game's own presentation |
 | `MaxFrameLatency` | 0 | **Experimental**, needs `D3D9Ex=1`. How many frames the CPU may queue ahead of the graphics card, 1–16 (1 = lowest input lag). 0 = Direct3D's default (3) |
 | `D3D9Dll` | (empty) | **Experimental.** The Direct3D 9 runtime to use, e.g. `dxvk\d3d9.dll` for DXVK in a subfolder (relative to the game folder, or a full path). Empty, or a file that doesn't exist = Windows' own `d3d9.dll`. With DXVK and black bars, `Supersample=1` is raised to 2 automatically, so DXVK can stay on its fast drawing path |
+
+### `[Startup]` — startup videos
+
+| Key | Default | Meaning |
+|---|---|---|
+| `SkipIntro` | 0 | 1 skips the logo and intro videos at startup. |
 
 ### `[Loading]` — faster loading (all experimental)
 All three options are **experimental** and off in the shipped file. Turn them on one at a time; if the game misbehaves, turn the last one off again and report it with `sh3fix.log`.

@@ -41,6 +41,8 @@ typedef struct {
     int d3d9ex;                               /* D3D9Ex: 9Ex device, managed -> default pool; 1 = static textures + staging, 2 = dynamic textures */
     int flip_model, frame_latency;            /* FlipModel, MaxFrameLatency (9Ex device only; device.c) */
     char d3d9_dll[MAX_PATH];                  /* D3D9Dll resolved to a full path; System32's d3d9.dll when not set */
+    /* [Startup] */
+    int skip_intro;
     /* [Resolution]: game backbuffer size (DisplayWidth/Height); 0 = the game's own 1024x768 */
     int disp_w, disp_h;
     /* [Loading] */
@@ -68,6 +70,7 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 #define FIELD(p, off, T) (*(T *)((BYTE *)(p) + (off)))
 /* sh3.exe (ImageBase 0x00400000, no relocations; GWX-KC and OAE builds) */
 #define SH3_READ_INPUT      0x004013d0   /* per-frame keyboard/mouse read, thiscall(1 arg) */
+#define SH3_PLAY_INTRO_CALL 0x0040211f   /* WinMain's indirect call to Intro.dll!PlayIntro */
 #define SH3_GAME_INIT       0x00408d50   /* game object init(w, h, hwnd) */
 #define SH3_EVENT_CAM_AREA  0x0044d630   /* event camera "Cam Area" rect -> viewport fractions */
 #define SH3_SUN_HALO        0x00503940   /* sun halo draw, thiscall(glare, sCamera *) */
