@@ -490,9 +490,49 @@ static HRESULT WINAPI h_Reset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *p) {
 
 typedef HRESULT (WINAPI *CreateDevice_t)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **);
 static CreateDevice_t o_CreateDevice, o_CreateDeviceEx;
+
+/* [System] D3D9Ex fallback. proxy.c hands the IDirect3D9Ex object only to the Direct3DCreate9 call it recognises as
+   Kernel.dll's; if something sits between Kernel and our export (once seen: a caller that was neither Kernel.dll nor
+   the video player), the game gets a plain object and its device would be a plain one. The game's device is known
+   for certain here, so when its Direct3D object isn't a 9Ex one, the device is created from a new IDirect3D9Ex
+   object of the same runtime instead (same adapter numbering; IDirect3DDevice9Ex is an IDirect3DDevice9 to the game).
+   The device keeps its own reference to that object. */
+static const GUID k_IID_D3D9Ex = {0x02177241, 0x69fc, 0x400c, {0x8f, 0xf1, 0x93, 0xa4, 0x4d, 0xf6, 0x86, 0x1d}};
+static int g_inExFallback;   /* our own CreateDevice call on the 9Ex object: create_device passes it straight through */
+static IDirect3D9 *ex_fallback_object(IDirect3D9 *d3d) {
+    if (!cfg.d3d9ex) return NULL;
+    void *x = NULL;
+    if (SUCCEEDED(d3d->lpVtbl->QueryInterface(d3d, &k_IID_D3D9Ex, &x)) && x) {
+        ((IUnknown *)x)->lpVtbl->Release((IUnknown *)x);
+        return NULL;   /* already 9Ex: the normal way */
+    }
+    HMODULE sys = GetModuleHandleA(real_d3d9_path());
+    HRESULT (WINAPI *create)(UINT, IDirect3D9 **) =
+        sys ? (HRESULT (WINAPI *)(UINT, IDirect3D9 **))(void *)GetProcAddress(sys, "Direct3DCreate9Ex") : NULL;
+    IDirect3D9 *ex = NULL;
+    HRESULT hr = create ? create(D3D_SDK_VERSION, &ex) : E_NOINTERFACE;
+    if (FAILED(hr) || !ex) {
+        slog("D3D9Ex fallback: the game's Direct3D object is a plain one and Direct3DCreate9Ex failed (0x%lx): plain device", hr);
+        return NULL;
+    }
+    slog("D3D9Ex fallback: the game's Direct3D object is a plain one (Kernel.dll's call wasn't recognised); "
+         "creating the game's device from a new IDirect3D9Ex object");
+    ex_hook_d3d(ex);
+    return ex;
+}
+static HRESULT call_create(CreateDevice_t o, IDirect3D9 *d3d, IDirect3D9 *ex, UINT ad, D3DDEVTYPE type, HWND focus, DWORD beh,
+                           D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out) {
+    if (!ex) return o(d3d, ad, type, focus, beh, pp, out);
+    g_inExFallback = 1;
+    HRESULT hr = ex->lpVtbl->CreateDevice(ex, ad, type, focus, beh, pp, out);   /* through our hook: passed through */
+    g_inExFallback = 0;
+    return hr;
+}
+
 /* The game's device creation, through IDirect3D9::CreateDevice or (with [System] D3D9Ex) IDirect3D9Ex::CreateDevice */
 static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UINT ad, D3DDEVTYPE type, HWND focus, DWORD beh,
                              D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out) {
+    if (g_inExFallback) return o_CreateDevice(d3d, ad, type, focus, beh, pp, out);
     int game = is_game_pp(focus, pp);
     UINT vw = 0, vh = 0;
     if (game) {
@@ -502,13 +542,19 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
         ws_enter(pp, &vw, &vh);
         log_pp("CreateDevice fix", pp);
     }
-    HRESULT hr = o_CreateDevice(d3d, ad, type, focus, beh, pp, out);
+    IDirect3D9 *ex = game ? ex_fallback_object(d3d) : NULL;
+    HRESULT hr = call_create(o_CreateDevice, d3d, ex, ad, type, focus, beh, pp, out);
     if (game && FAILED(hr) && g_ssActive > 1) {
         slog("  CreateDevice failed (0x%lx) at %ux%u, retrying without supersampling", hr, pp->BackBufferWidth, pp->BackBufferHeight);
         pp->BackBufferWidth /= (UINT)g_ssActive; pp->BackBufferHeight /= (UINT)g_ssActive;
         g_ssActive = 1; cfg.supersample = 1;
+        hr = call_create(o_CreateDevice, d3d, ex, ad, type, focus, beh, pp, out);
+    }
+    if (ex && FAILED(hr)) {   /* the 9Ex way failed: the game's own object, a plain device */
+        slog("  D3D9Ex fallback: CreateDevice on the 9Ex object failed (0x%lx), using the game's plain object", hr);
         hr = o_CreateDevice(d3d, ad, type, focus, beh, pp, out);
     }
+    if (ex) ex->lpVtbl->Release(ex);   /* a created device holds its own reference */
     if (game) {
         ws_leave(pp, vw, vh, hr);
         slog("  CreateDevice -> 0x%lx", hr);
