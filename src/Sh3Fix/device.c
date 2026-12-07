@@ -484,15 +484,19 @@ static IDirect3D9 *ex_fallback_object(IDirect3D9 *d3d) {
     }
     HMODULE sys = GetModuleHandleA(real_d3d9_path());
     HRESULT (WINAPI *create)(UINT, IDirect3D9 **) =
-        sys ? (HRESULT (WINAPI *)(UINT, IDirect3D9 **))(void *)GetProcAddress(sys, "Direct3DCreate9Ex") : NULL;
+        sys ? (HRESULT (WINAPI *)(UINT, IDirect3D9 **))pe_export(sys, "Direct3DCreate9Ex") : NULL;
     IDirect3D9 *ex = NULL;
     HRESULT hr = create ? create(D3D_SDK_VERSION, &ex) : E_NOINTERFACE;
     if (FAILED(hr) || !ex) {
         slog("D3D9Ex fallback: the game's Direct3D object is a plain one and Direct3DCreate9Ex failed (0x%lx): plain device", hr);
         return NULL;
     }
+#ifdef SH3FIX_ACT
+    slog("D3D9Ex: the .act build gets the game's device from a new IDirect3D9Ex object (the game's own Direct3D object is a plain one)");
+#else
     slog("D3D9Ex fallback: the game's Direct3D object is a plain one (Kernel.dll's call wasn't recognised); "
          "creating the game's device from a new IDirect3D9Ex object");
+#endif
     ex_hook_d3d(ex);
     return ex;
 }
@@ -507,11 +511,24 @@ static HRESULT call_create(CreateDevice_t o, IDirect3D9 *d3d, IDirect3D9 *ex, UI
 
 /* The game's device creation, through IDirect3D9::CreateDevice or (with [System] D3D9Ex) IDirect3D9Ex::CreateDevice */
 static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UINT ad, D3DDEVTYPE type, HWND focus, DWORD beh,
-                             D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out) {
+                             D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out, void *ra) {
     if (g_inExFallback) return o_CreateDevice(d3d, ad, type, focus, beh, pp, out);
     int game = is_game_pp(focus, pp);
     UINT vw = 0, vh = 0;
+    char caller[MAX_PATH + 32];
+    mod_of((UINT_PTR)ra, caller, sizeof caller);
+    if (!game) {   /* another user of d3d9 (an .act, the intro's video renderer): passed through, logged */
+        static volatile LONG n;
+        HRESULT hr = o_CreateDevice(d3d, ad, type, focus, beh, pp, out);
+        if (InterlockedIncrement(&n) <= 32)
+            slog("CreateDevice (not the game's) from %s on thread %lu%s: focus %p, window %p, %ux%u windowed=%d -> 0x%lx, device %p",
+                 caller, GetCurrentThreadId(), thread_tag(), (void *)focus, pp ? (void *)pp->hDeviceWindow : NULL,
+                 pp ? pp->BackBufferWidth : 0, pp ? pp->BackBufferHeight : 0, pp ? pp->Windowed : -1, hr,
+                 SUCCEEDED(hr) && out ? (void *)*out : NULL);
+        return hr;
+    }
     if (game) {
+        slog("CreateDevice (the game's) from %s on thread %lu%s", caller, GetCurrentThreadId(), thread_tag());
         log_pp("CreateDevice in ", pp);
         display_size(pp);
         force_pp(pp);
@@ -562,11 +579,11 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
 }
 static HRESULT WINAPI h_CreateDevice(IDirect3D9 *d3d, UINT ad, D3DDEVTYPE type, HWND focus, DWORD beh,
                                      D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out) {
-    return create_device(o_CreateDevice, d3d, ad, type, focus, beh, pp, out);
+    return create_device(o_CreateDevice, d3d, ad, type, focus, beh, pp, out, __builtin_return_address(0));
 }
 static HRESULT WINAPI h_CreateDeviceEx(IDirect3D9 *d3d, UINT ad, D3DDEVTYPE type, HWND focus, DWORD beh,
                                        D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out) {
-    return create_device(o_CreateDeviceEx, d3d, ad, type, focus, beh, pp, out);
+    return create_device(o_CreateDeviceEx, d3d, ad, type, focus, beh, pp, out, __builtin_return_address(0));
 }
 
 /* proxy.c, [System] D3D9Ex: the IDirect3D9Ex object handed to Kernel.dll. Its CreateDevice (slot 16, the plain
@@ -580,14 +597,30 @@ void ex_hook_d3d(void *ex) {
     else slog("D3D9Ex: hook IDirect3D9Ex::CreateDevice: %s / %s", MH_StatusToString(s), MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
 }
 
+/* Once per process. Any thread may call Direct3DCreate9 (on the OAE stack an .act did, from its own thread, while the
+   game's main thread went on); the first one does the set-up, the others wait until it is done, so none of them gets
+   an object before CreateDevice is hooked. The set-up's own Direct3DCreate9 call comes back here on the same thread
+   and returns at once. The wait has a timeout, so a caller holding a lock the set-up needs can't hang the game. */
+static volatile LONG g_hsDone, g_hsOwner;
+static void hook_system_d3d9_once(void);
 static void hook_system_d3d9(void) {
-    static int done;
-    if (done) return;
-    done = 1;
+    if (g_hsDone) return;
+    LONG me = (LONG)GetCurrentThreadId();
+    if (g_hsOwner == me) return;
+    if (InterlockedCompareExchange(&g_hsOwner, me, 0) == 0) {
+        hook_system_d3d9_once();
+        InterlockedExchange(&g_hsDone, 1);
+        return;
+    }
+    for (int i = 0; i < 5000 && !g_hsDone; i++) Sleep(1);
+    if (!g_hsDone) slog("Direct3DCreate9 on thread %lu: waited 5 s for the d3d9 hook set-up on thread %ld, going on without it",
+                        GetCurrentThreadId(), g_hsOwner);
+}
+static void hook_system_d3d9_once(void) {
     const char *path = real_d3d9_path();
     HMODULE sys = GetModuleHandleA(path);
     if (!sys) sys = LoadLibraryA(path);    /* not in DllMain: called from our Direct3DCreate9 export */
-    IDirect3D9 *(WINAPI *create)(UINT) = sys ? (IDirect3D9 *(WINAPI *)(UINT))GetProcAddress(sys, "Direct3DCreate9") : NULL;
+    IDirect3D9 *(WINAPI *create)(UINT) = sys ? (IDirect3D9 *(WINAPI *)(UINT))pe_export(sys, "Direct3DCreate9") : NULL;
     IDirect3D9 *tmp = create ? create(D3D_SDK_VERSION) : NULL;
     if (!tmp) { slog("system d3d9 not available (%s)", path); return; }
     void **vt = *(void ***)tmp;

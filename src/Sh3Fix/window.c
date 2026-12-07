@@ -60,6 +60,14 @@ static LRESULT CALLBACK fix_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         FillRect((HDC)w, &c, (HBRUSH)GetStockObject(BLACK_BRUSH));
         return 1;
     }
+    case WM_CLOSE: case WM_DESTROY: case WM_ENDSESSION:
+        slog("exit trace: game window got %s%s on thread %lu%s", m == WM_CLOSE ? "WM_CLOSE" : m == WM_DESTROY ? "WM_DESTROY" : "WM_ENDSESSION",
+             InSendMessage() ? " (sent from another thread)" : "", GetCurrentThreadId(), thread_tag());
+        log_callers();
+        break;
+    case WM_SYSCOMMAND:
+        if ((w & 0xfff0) == SC_CLOSE) slog("exit trace: game window got SC_CLOSE (Alt+F4 or the window menu)");
+        break;
     case WM_ACTIVATEAPP:
         g_active = (int)w;
         slog("WM_ACTIVATEAPP %d%s", (int)w, !w && cfg.always_active ? " (not passed to the game: AlwaysActive)" : "");
