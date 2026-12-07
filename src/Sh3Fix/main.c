@@ -142,6 +142,9 @@ void load_config(HINSTANCE self) {
     cfg.out_h = I("Display", "OutputHeight", 0);
     cfg.supersample = I("Display", "Supersample", 1);
     if (cfg.supersample != 2 && cfg.supersample != 4) cfg.supersample = 1;   /* exact box filter needs powers of two */
+    cfg.anisotropic_filtering = I("Display", "AnisotropicFiltering", 0);
+    if (cfg.anisotropic_filtering < 2) cfg.anisotropic_filtering = 0;
+    if (cfg.anisotropic_filtering > 16) cfg.anisotropic_filtering = 16;
     cfg.game_w = I("Display", "GameWidth", 0);
     cfg.game_h = I("Display", "GameHeight", 0);
     cfg.fix_event_camera = I("Display", "FixEventCamera", 1);

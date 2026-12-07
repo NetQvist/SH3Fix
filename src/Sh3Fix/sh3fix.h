@@ -28,6 +28,7 @@ typedef struct {
     /* [Display] */
     int enabled, block_mode_changes, borderless, pillarbox, clip_cursor, dpi_aware;
     int out_w, out_h, supersample;            /* output size (0 = game size, -1 = largest fit), supersampling factor */
+    int anisotropic_filtering;               /* 0 = off, 2–16 = requested maximum anisotropy */
     int game_w, game_h, fix_event_camera;     /* GameWidth/GameHeight: 0 = backbuffer size, -1 = off */
     int fix_dialog_cursor, no_dialog_warp;
     char monitor[64];                         /* Monitor: "0"/empty = primary, N = DISPLAYN, or a device name */
