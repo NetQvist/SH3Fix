@@ -161,9 +161,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File src\build.ps1 -LlvmMingw <ll
 ```
 The build produces `src\out\d3d9.dll`.
 
+## Running the tests
+
+From the SH3Fix checkout, run the unit tests and Windows Direct3D smoke tests with the same toolchain as the build.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File src\tests\run_tests.ps1 -LlvmMingw <llvm-mingw folder> -MinHook <minhook folder>
+```
+
+Test output goes to `src\out\tests` by default. In the SH3 research workspace, the runner can find the tools in `opt\` when you omit the toolchain arguments.
+
 ## Files
 | File | |
 |---|---|
 | `sh3fix.ini` | Settings with defaults (copy it next to `sh3.exe`) |
 | `MinHook-LICENSE.txt` | Licence of MinHook (BSD 2-clause), which is compiled into SH3Fix |
 | `src/` | Source code (`Sh3Fix/`: feature modules `*.c` with `sh3fix.h`, `proxy.c`, `d3d9.def`, `sh3fix.ini`) and build script |
+| `src/tests/` | Unit tests, Direct3D smoke tests, and a manual DXT comparison tool |
