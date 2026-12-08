@@ -14,6 +14,14 @@ This build also has two experimental features switched on, and they are what we 
   out-of-memory crashes in heavy missions less likely.
 - Faster loading: fewer loading-screen redraws, a faster texture compressor, and faster object lookups while loading.
 
+Changed in v5
+-------------
+- Built on NetQvist's newest SH3Fix, with everything from v2, v3 and v4 kept. It brings two new options. Both are off
+  in this build's sh3fix.ini; turn them on to try them (see "Optional C" in CHECKLIST.txt):
+  - [Display] AnisotropicFiltering=16: sharper textures where you look along a surface at a shallow angle (the sea
+    towards the horizon, the deck, a quay). 16 asks for up to 16x; your graphics card's own maximum applies. 0 is off.
+  - [Startup] SkipIntro=1: skips the logo and intro videos at start-up. 0 plays them.
+
 Changed in v4
 -------------
 - Keyboards without a Print Screen key: Win+Shift+S (what the camera key on such keyboards sends) now takes an

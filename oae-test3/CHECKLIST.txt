@@ -60,3 +60,13 @@ Optional B: Widescreen (ultrawide monitors only, e.g. 21:9 or 32:9)
 In sh3fix.ini set [Widescreen] Enabled=1. The 3D view should fill the whole screen with the interface in the middle.
 Send screenshots of: the bridge, periscope, UZO, the map, the crew screen, the station toolbar and a dialog. Is
 anything stretched, cut off, missing, or showing in the side areas that shouldn't be?
+
+Optional C: Anisotropic filtering and skipping the intro (any time)
+-------------------------------------------------------------------
+Try each on its own, so a problem points at one of them.
+- In sh3fix.ini set [Display] AnisotropicFiltering=16. Take Print Screen shots in the same places with 0 and with 16:
+  the sea towards the horizon from the bridge, the deck, a harbour quay, the map. Is 16 sharper? Does anything look
+  wrong with it: shimmering, black or wrong-coloured textures, a blurred or broken interface? Any change in frame rate?
+  Send the "anisotropic filtering" line from sh3fix.log.
+- In sh3fix.ini set [Startup] SkipIntro=1. Does the game go to the main menu without the logo and intro videos? Does it
+  start every time, and is it faster than in section 1? sh3fix.log should say "SkipIntro: patched".
