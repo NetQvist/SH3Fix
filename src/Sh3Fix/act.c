@@ -15,7 +15,7 @@
 #include "sh3fix.h"
 
 /* Shown at the top of sh3fix.log. */
-const char *act_build(void) { return "oae-test3 tester v4 (debug 4d844b2 + .act entry), " __DATE__; }
+const char *act_build(void) { return "oae-test3 tester v5 (main 1d0fc72 + .act entry), " __DATE__; }
 
 void sh3fix_proxy_ready(void);      /* device.c */
 const char *real_d3d9_path(void);   /* main.c */
