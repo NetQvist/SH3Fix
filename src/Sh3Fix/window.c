@@ -60,6 +60,14 @@ static LRESULT CALLBACK fix_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         FillRect((HDC)w, &c, (HBRUSH)GetStockObject(BLACK_BRUSH));
         return 1;
     }
+    case WM_CLOSE: case WM_DESTROY: case WM_ENDSESSION:
+        slog("exit trace: game window got %s%s on thread %lu%s", m == WM_CLOSE ? "WM_CLOSE" : m == WM_DESTROY ? "WM_DESTROY" : "WM_ENDSESSION",
+             InSendMessage() ? " (sent from another thread)" : "", GetCurrentThreadId(), thread_tag());
+        log_callers();
+        break;
+    case WM_SYSCOMMAND:
+        if ((w & 0xfff0) == SC_CLOSE) slog("exit trace: game window got SC_CLOSE (Alt+F4 or the window menu)");
+        break;
     case WM_ACTIVATEAPP:
         g_active = (int)w;
         slog("WM_ACTIVATEAPP %d%s", (int)w, !w && cfg.always_active ? " (not passed to the game: AlwaysActive)" : "");
@@ -71,6 +79,12 @@ static LRESULT CALLBACK fix_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SIZE: case WM_MOVE:
         apply_clip();
         break;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        /* [Screenshot]: shots are on Print Screen (screenshot.c). CTRL+F11 is swallowed, auto-repeats too, so the game
+           never saves its own (wrong-size) BMP; its other caller of Screenshot_SaveBMP (sequence capture) is left
+           alone. With Enabled=0 the key goes to the game. */
+        if (w == VK_F11 && shot_enabled() && (GetKeyState(VK_CONTROL) & 0x8000)) return 0;
+        break;
     }
     return CallWindowProcA(g_origWndProc, h, m, w, l);
 }
@@ -79,6 +93,7 @@ static HWND (WINAPI *o_CreateWindowExA)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, 
 static HWND WINAPI h_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int w, int h,
                                      HWND parent, HMENU menu, HINSTANCE inst, LPVOID param) {
     int isGame = HIWORD((ULONG_PTR)cls) && lstrcmpiA(cls, "3D-Engine") == 0 && !g_hwnd;
+    if (isGame) install_game_code_hooks();   /* main.c: sh3.exe and Kernel.dll hooks, after every .act has loaded */
     if (isGame && cfg.borderless) {
         slog("game window requested: style=0x%lx %d,%d %dx%d -> borderless %ld,%ld %ldx%ld", style, x, y, w, h,
              g_mon.left, g_mon.top, g_mon.right - g_mon.left, g_mon.bottom - g_mon.top);
@@ -94,6 +109,7 @@ static HWND WINAPI h_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD s
         g_active = GetForegroundWindow() == r;
         slog("game window %p created", (void *)r);
         if (cfg.background_audio) hook_dsound();
+        shot_key_start();
     }
     return r;
 }
@@ -229,6 +245,12 @@ static HHOOK ll_install(int wide, int id, HOOKPROC proc, HINSTANCE mod, DWORD ti
     slog("SetWindowsHookEx%c(id=%d, tid=%lu) from %s (thread %lu) -> %p", fn, id, tid, name, GetCurrentThreadId(), (void *)h);
     return h;
 }
+/* For SH3Fix's own low-level hook on a thread that pumps its own messages (screenshot.c): installed right there,
+   not relayed and not logged as a caller's. */
+HHOOK set_ll_hook_direct(int id, HOOKPROC proc, HINSTANCE mod) {
+    return (o_SetWindowsHookExW ? o_SetWindowsHookExW : SetWindowsHookExW)(id, proc, mod, 0);
+}
+
 static HHOOK WINAPI h_SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE mod, DWORD tid) {
     return ll_install(0, id, proc, mod, tid, __builtin_return_address(0));
 }

@@ -1,5 +1,5 @@
-// Sh3Fix - display fixes for Silent Hunter 3 on modern Windows, built as the game's d3d9.dll (replaces SH3 Enhancer's).
-// Shared declarations of the plugin's modules:
+// Sh3Fix - display fixes for Silent Hunter 3 on modern Windows, built as SH3Fix.act (loaded by sh3.exe's .act loader;
+// replaces SH3 Enhancer, whose d3d9.dll is removed from the game folder). Shared declarations of the plugin's modules:
 //   main.c       DllMain, config (sh3fix.ini), log, hook helpers, crash log
 //   window.c     game window (borderless), mode-change blocking, cursor clip, mouse remap, low-level hook relay
 //   focus.c      AlwaysActive, BackgroundAudio, NoPowerThrottling
@@ -10,8 +10,9 @@
 //   gamesize.c   game object size, menu layout file, event camera view, centred message box
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
+//   screenshot.c Print Screen: the shown frame saved as a PNG (WIC on a worker thread) in [Screenshot] Folder, a tick
 //   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
-//   proxy.c      the Direct3DCreate9 export
+//   act.c        the SH3Fix.act entry: System32's Direct3DCreate9 hook, build/profile string
 // Game addresses and object layouts used here are documented in docs/sh3fix.md, docs/display.md and docs/binaries/.
 #ifndef SH3FIX_H
 #define SH3FIX_H
@@ -41,7 +42,7 @@ typedef struct {
     int relay_ll_hooks, always_active, background_audio, no_power_throttling;
     int d3d9ex;                               /* D3D9Ex: 9Ex device, managed -> default pool; 1 = static textures + staging, 2 = dynamic textures */
     int flip_model, frame_latency;            /* FlipModel, MaxFrameLatency (9Ex device only; device.c) */
-    char d3d9_dll[MAX_PATH];                  /* D3D9Dll resolved to a full path; System32's d3d9.dll when not set */
+    char d3d9_dll[MAX_PATH];                  /* System32's d3d9.dll (the runtime hooked) */
     /* [Startup] */
     int skip_intro;
     /* [Resolution]: game backbuffer size (DisplayWidth/Height); 0 = the game's own 1024x768 */
@@ -51,9 +52,12 @@ typedef struct {
     /* [LoadScreens] */
     int ls_enabled, ls_maxscale;
     float ls_tx, ls_ty, ls_sx, ls_sy;
+    /* [Screenshot] */
+    int shot_enabled;                         /* Print Screen saves a PNG (screenshot.c); 0 = the game's own CTRL+F11 BMP */
+    int shot_sound;                           /* Sound: a short tick when a shot is taken */
+    char shot_folder[MAX_PATH];               /* Folder: relative to the game folder, or a full path */
     /* [Debug] */
     int debug_log;
-    int test_ex_fallback;   /* [Debug] TestExFallback: treat Kernel's Direct3DCreate9 call as foreign (tests device.c's fallback) */
 } Config;
 extern Config cfg;
 void load_config(HINSTANCE self);
@@ -115,14 +119,14 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 
 /* ---------- hook helpers ---------- */
 int readable(const void *p, size_t n);   /* committed, readable memory */
-extern int g_altD3d9;                    /* [System] D3D9Dll in use, e.g. DXVK (main.c) */
-const char *real_d3d9_path(void);       /* the d3d9.dll Sh3Fix forwards to and hooks (main.c) */
+extern int g_altD3d9;                    /* another d3d9 runtime (DXVK) in use: always 0 in SH3Fix.act (main.c) */
+const char *real_d3d9_path(void);       /* the d3d9.dll Sh3Fix hooks: System32's (main.c) */
+void *pe_export(void *module, const char *name); /* a module's export, read from its export table, not GetProcAddress (main.c) */
 int monitor_matches(const char *want, const char *dev);   /* [Display] Monitor vs a device name (main.c) */
 int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize);   /* 1 = found, else primary */
 void log_memory(const char *when);       /* process memory and 32-bit address space use */
 /* ex.c: [System] D3D9Ex (Direct3D 9Ex device, managed resources created in the default pool) */
 extern int g_exDevice;                   /* the game's device is a 9Ex device */
-int ex_wanted(void **stack, void *target); /* proxy.c: is this Direct3DCreate9 call Kernel's (hand it the 9Ex object)? */
 void ex_hook_d3d(void *d3d9ex);          /* hook the 9Ex object's CreateDevice when it is another implementation */
 void ex_device_created(IDirect3DDevice9 *dev, void **vt);  /* the game's device: check Ex, hook resource creation */
 HRESULT ex_present_result(HRESULT hr);   /* 9Ex success codes the game doesn't know -> D3D_OK */
@@ -160,11 +164,22 @@ int from_exe(void *ra);
 int dest_rect(RECT *d);
 void apply_clip(void);
 void install_window_hooks(void);
+/* trace.c: exit trace (who ends the game) */
+extern DWORD g_mainTid;                 /* sh3.exe's main thread (the one that loaded SH3Fix) */
+void install_exit_trace(void);
+void log_callers(void);                 /* logs the modules on this thread's stack, outside SH3Fix */
+const char *thread_tag(void);           /* " (game thread)" on the main thread, else "" */
+void mod_of(UINT_PTR a, char *out, int n);   /* "module+0xoffset" (main.c) */
 /* focus.c */
 void install_focus_hooks(void);
 void hook_dsound(void);
 /* device.c */
-void sh3fix_proxy_ready(void);
+void sh3fix_d3d9_ready(void);           /* hooks the runtime's IDirect3D9::CreateDevice once (act.c's Direct3DCreate9 hook) */
+/* act.c */
+const char *act_build(void);            /* build and profile, shown at the top of sh3fix.log */
+void act_attach(void);                  /* DllMain: hook System32's Direct3DCreate9 */
+/* main.c */
+void install_game_code_hooks(void);     /* sh3.exe and Kernel.dll hooks, once, when the game window is created */
 /* widescreen.c */
 int ws_on(void);
 float ws_k(void);
@@ -190,6 +205,13 @@ void install_dialog_cursor_fix(void);
 void loadscreen_hook_device(void **vt);
 /* loading.c */
 int loading_skip_present(void);
+/* screenshot.c */
+int shot_enabled(void);
+void shot_request(void);
+void shot_frame(IDirect3DDevice9 *dev, IDirect3DSurface9 *img);
+void shot_key_start(void);
+/* window.c */
+HHOOK set_ll_hook_direct(int id, HOOKPROC proc, HINSTANCE mod);
 /* dxt.c */
 void dxt_encode(D3DFORMAT fmt, const BYTE *src, int srcPitch, int w, int h, BYTE *dst, int dstPitch, int alpha1);
 int dxt_encode_mt(D3DFORMAT fmt, const BYTE *src, int srcPitch, int w, int h, BYTE *dst, int dstPitch, int alpha1);   /* threads used */

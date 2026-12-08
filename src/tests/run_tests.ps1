@@ -39,10 +39,25 @@ if ($LASTEXITCODE -ne 0) { throw "unit.exe build failed" }
 if ($LASTEXITCODE -ne 0) { throw "smoke.exe build failed" }
 & i686-w64-mingw32-clang @common @fixedBase "$PSScriptRoot\ex_smoke.c" -o "$out\ex_smoke.exe" -luser32 -lgdi32
 if ($LASTEXITCODE -ne 0) { throw "ex_smoke.exe build failed" }
+# Every profile (out\<profile>\SH3Fix.act + sh3fix.ini) and the dev build the smoke tests load
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$src\build.ps1" -LlvmMingw "$LlvmMingw" -MinHook "$mh"
-if ($LASTEXITCODE -ne 0) { throw "d3d9.dll build failed" }
+if ($LASTEXITCODE -ne 0) { throw "SH3Fix.act profile builds failed" }
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$src\build.ps1" -LlvmMingw "$LlvmMingw" -MinHook "$mh" -Profile dev
+if ($LASTEXITCODE -ne 0) { throw "SH3Fix.act dev build failed" }
 
 $failed = 0
+# Profile settings: merged over the reference sh3fix.ini, header replaced
+$profiles = @{
+    oae  = @{ Must = @("for OneAlex Extended","D3D9Ex=1", "OutputWidth=-1", "OutputHeight=-1", "LoadScreenMaxFps=10",
+                       "FastTextureCompression=1", "FastLateBinding=1") }
+    gwx  = @{ Must = @("for GWX", "D3D9Ex=0", "OutputWidth=0", "FastLateBinding=0") }
+}
+foreach ($p in $profiles.Keys) {
+    $ini = Get-Content -Raw "$src\out\$p\sh3fix.ini"
+    if (-not (Test-Path "$src\out\$p\SH3Fix.act")) { Write-Host "FAIL profile ${p}: no SH3Fix.act"; $failed++ }
+    foreach ($must in $profiles[$p].Must) { if (-not $ini.Contains($must)) { Write-Host "FAIL profile ${p}: sh3fix.ini lacks '$must'"; $failed++ } }
+    foreach ($not in @("the reference file", "D3D9Dll", "TestExFallback")) { if ($ini.Contains($not)) { Write-Host "FAIL profile ${p}: sh3fix.ini has '$not'"; $failed++ } }
+}
 # unit tests run in an empty folder (they create and delete files in the current directory)
 $run = New-TestDirectory "unit_run"
 Push-Location $run
@@ -66,16 +81,9 @@ $configs = @(
        MustNot = @("ws viewport") },   # diagnostic lines only with [Debug] Log=1
     @{ Name = "ws";     Args = @("ws");                  Ini = "[Display]`r`nBorderless=0`r`n[Widescreen]`r`nEnabled=1`r`nClipInterface=1`r`n[Debug]`r`nLog=1`r`n";
        Must = @("ws viewport") },
-    # [System] D3D9Dll: forward to (and hook) a copy of the system d3d9.dll in a subfolder, as with DXVK
-    # D3D9Dll + supersampled scaled output: the black bars go into the backbuffer and Present covers the whole window
-    @{ Name = "altss";  Args = @("scaled", 5120, 2880); Ini = "[Display]`r`nBorderless=0`r`nOutputWidth=2560`r`nOutputHeight=1440`r`nSupersample=2`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`n";
-       Must = @("window-shaped region, presented to the whole window (D3D9Dll runtime)") },
-    # D3D9Dll + Supersample=1 + black bars (800x600 window): 2x supersampling switched on automatically
-    @{ Name = "altauto"; Args = @("scaled", 3840, 2160); Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`n";
-       Must = @("2x switched on automatically", "window-shaped region, presented to the whole window (D3D9Dll runtime)") },
     # [System] D3D9Ex: a 9Ex device, managed resources in the default pool (smoke.exe checks the pools and contents)
     @{ Name = "ex";     Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Ex=1`r`n";
-       Must = @("returning the IDirect3D9Ex object", "is a 9Ex device", "resource creation hooks 6/6", "staging hooks 7/7",
+       Must = @("comes from a new IDirect3D9Ex object", "is a 9Ex device", "resource creation hooks 6/6", "staging hooks 7/7",
                 "D3D9Ex: created in the default pool instead of managed so far: 2 textures, 1 cube, 0 volume (~0 MB), 1 vertex buffers, 1 index buffers (~0 MB); 0 textures without dynamic, 0 failed",
                 "D3D9Ex: static textures 2 created, 0 live; staging copies 3 made, freed 2 after the last level, 0 at load end, 1 with their texture; live ~0 MB (peak ~0 MB), 1 kept for textures written during play; 10 uploads, 0 failures") },
     # [System] FlipModel + MaxFrameLatency on the 9Ex device: frames go through an additional FLIPEX swap chain
@@ -89,21 +97,19 @@ $configs = @(
     @{ Name = "ex2";    Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Ex=2`r`n";
        Must = @("is a 9Ex device", "become dynamic default textures",
                 "D3D9Ex: created in the default pool instead of managed so far: 2 textures, 1 cube"); MustNot = @("staging hooks") },
-    # D3D9Ex with D3D9Dll: refused, plain device
-    @{ Name = "altex";  Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`nPillarbox=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`nD3D9Ex=1`r`n";
-       Must = @("D3D9Ex=1 ignored"); MustNot = @("returning the IDirect3D9Ex object", "is a 9Ex device") },
-    @{ Name = "alt";    Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`nPillarbox=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`n";
-       Must = @("d3d9 runtime: $out\smoke_alt\alt\d3d9.dll", "hook system IDirect3D9::CreateDevice ($out\smoke_alt\alt\d3d9.dll): MH_OK") }
+    # D3D9Dll (the former d3d9.dll build's other runtime): not supported by SH3Fix.act, System32's d3d9.dll is used
+    @{ Name = "nodll";  Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`nD3D9Ex=1`r`n";
+       Must = @("D3D9Dll=alt\d3d9.dll: not supported by SH3Fix.act", "is a 9Ex device") }
 )
 foreach ($c in $configs) {
     $d = New-TestDirectory "smoke_$($c.Name)"
-    Copy-Item "$src\out\d3d9.dll" $d
+    Copy-Item "$src\out\dev\SH3Fix.act" $d
     Set-Content -Path "$d\sh3fix.ini" -Value $c.Ini -NoNewline -Encoding ascii
-    if ($c.Name -like "alt*") { New-Item -ItemType Directory -Force "$d\alt" | Out-Null; Copy-Item "$env:windir\SysWOW64\d3d9.dll" "$d\alt\d3d9.dll" }
-    & "$out\smoke.exe" "$d\d3d9.dll" @($c.Args)
+    & "$out\smoke.exe" "$d\SH3Fix.act" @($c.Args)
     if ($LASTEXITCODE -ne 0) { $failed++ }
     $log = Get-Content "$d\sh3fix.log" -Raw
-    foreach ($must in @("device hooks: MH_OK", "hook system IDirect3D9::CreateDevice", "hooks enabled: MH_OK", "sh3fix unloading",
+    foreach ($must in @("SH3Fix.act build: profile dev", "Direct3DCreate9 body: MH_OK", "act: System32 Direct3DCreate9",
+                      "device hooks: MH_OK", "hook system IDirect3D9::CreateDevice", "hooks enabled: MH_OK", "sh3fix unloading",
                       "memory at exit: private") + @($c.Must | Where-Object { $_ })) {
         if (-not $log.Contains($must)) { Write-Host "FAIL smoke $($c.Name): sh3fix.log lacks '$must'"; $failed++ }
     }

@@ -1,6 +1,8 @@
 # SH3Fix — Silent Hunter 3 display fix for modern Windows
 
-SH3Fix is a **`d3d9.dll` for Silent Hunter 3 (v1.4b)** that makes the game run as a borderless window on Windows 10/11 and fixes what that needs. The shipped `sh3fix.ini` turns on only these fixes; sharper rendering, ultrawide, background behaviour and faster loading are in the code but off (see [Optional features](#optional-features-off-by-default)). It **replaces SH3 Enhancer's `d3d9.dll`**: it also does the two SH3 Enhancer jobs that widescreen mods such as GWX – Knight's Cross and OneAlex Extended rely on (the 1920x1080 game resolution and the 16:9 fit of the loading screens). It doesn't modify any game file; you drop it next to `sh3.exe`.
+SH3Fix is a **`SH3Fix.act` plugin for Silent Hunter 3 (v1.4b)** that makes the game run as a borderless window on Windows 10/11 and fixes what that needs. The game's own `.act` loader loads it. It **replaces SH3 Enhancer**: it also does the two SH3 Enhancer jobs that widescreen mods such as GWX – Knight's Cross and OneAlex Extended rely on (the 1920x1080 game resolution and the 16:9 fit of the loading screens), so SH3 Enhancer's `d3d9.dll` is removed from the game folder before SH3Fix is installed. It doesn't modify any game file; you drop it next to `sh3.exe`.
+
+There is one build per game, each with its own `sh3fix.ini` ([profiles](#builds-per-game-profiles)): **OneAlex Extended** (`oae`) and **GWX** (`gwx`). The GWX settings turn on only the display fixes; the OAE settings also turn on the D3D9Ex and faster-loading options tested with OAE (see [Optional features](#optional-features-off-by-default)).
 
 Developed and tested with **GWX – Knight's Cross 2.5** and **OneAlex Extended (OAE)**, both with h.sie's exe patch, on a 3440x1440 @ 144 Hz monitor.
 
@@ -17,12 +19,11 @@ Developed and tested with **GWX – Knight's Cross 2.5** and **OneAlex Extended 
 - **Any monitor** (`[Display] Monitor`): run the game on a monitor other than the primary one. The game's camera mouselook assumed the primary monitor (the view spun on any other); that is fixed too.
 
 ## Optional features (off by default)
-These are in the code but switched off in the shipped `sh3fix.ini`. They are newer or experimental; turn them on one at a time and report problems with `sh3fix.log`.
+These are in the code but switched off in the reference `sh3fix.ini` (the OAE build turns on `D3D9Ex`, output scaling and the three `[Loading]` options). They are newer or experimental; turn them on one at a time and report problems with `sh3fix.log`.
 - **Skip startup videos** (`[Startup] SkipIntro=1`) skips the logo and intro videos.
 - **Keep running in the background** (`[System] AlwaysActive`, `BackgroundAudio`, `NoPowerThrottling`): when you switch to another window the game keeps full speed and its sound keeps playing, and Windows 11 doesn't throttle it. Keys and mouse in other windows don't reach the game.
-- **Faster loading (experimental)** (`[Loading]`): fewer loading-screen redraws, a fast multi-threaded texture compressor in place of the game's slow one (or, with DXVK, no CPU texture compression at all), and an index for the game's object-reference lookups. Measured in GWX-KC with all three on: game start → menu 20.5 s → 7 s, menu → mission 16.9 s → 4.8 s, Museum 52 s → 16.5 s; in OneAlex Extended a heavy mission loads in ~20 s instead of ~90 s. `NoTextureCompression` keeps those textures in full 32-bit colour, which needs much more memory; use it together with `D3D9Ex` or DXVK (next items). Without DXVK use `FastTextureCompression`, which keeps the game's compressed texture memory: a heavy OneAlex Extended mission loads in ~17 s instead of ~40 s (see [Settings](#loading--faster-loading-all-experimental)).
-- **Run on DXVK (experimental)** (`[System] D3D9Dll`): SH3Fix can pass the game's drawing to another Direct3D 9 runtime, such as [DXVK](https://github.com/doitsujin/dxvk)'s 32-bit `d3d9.dll` (Direct3D 9 on Vulkan), instead of Windows' own. Silent Hunter 3 is a 32-bit program limited to 4 GB of memory, and with Windows' Direct3D 9 a copy of every texture and model sits inside that space. DXVK keeps most of those copies out: in a heavy OneAlex Extended mission the game used ~700 MB less, leaving about 1.5 GB free even with `NoTextureCompression` and 4× supersampling. Tested with DXVK 3.2 in GWX-KC and OneAlex Extended. DXVK can only draw a centred picture with black bars quickly when SH3Fix puts the bars into the image itself, which needs a supersampled image; so with DXVK and black bars, `Supersample=1` is raised to 2 automatically (logged in `sh3fix.log`).
-- **Direct3D 9Ex (experimental)** (`[System] D3D9Ex`): with Windows' own Direct3D 9, SH3Fix can create the game's device as a Direct3D 9Ex device and keep the game's textures and models in graphics-card memory only, instead of also keeping a copy inside the game's 4 GB. In a heavy OneAlex Extended mission (ultrawide, 4× supersampling) the game used 2625 MB instead of ~3260 MB, about as little as with DXVK, without a second runtime. With it, `NoTextureCompression` costs only graphics-card memory (the same mission: 2608 MB with full 32-bit textures). Tested in GWX-KC and OneAlex Extended on an NVIDIA card.
+- **Faster loading (experimental)** (`[Loading]`): fewer loading-screen redraws, a fast multi-threaded texture compressor in place of the game's slow one, and an index for the game's object-reference lookups. Measured in GWX-KC with all three on: game start → menu 20.5 s → 7 s, menu → mission 16.9 s → 4.8 s, Museum 52 s → 16.5 s; in OneAlex Extended a heavy mission loads in ~20 s instead of ~90 s. `NoTextureCompression` keeps those textures in full 32-bit colour, which needs much more memory; use it together with `D3D9Ex` (next item). Otherwise use `FastTextureCompression`, which keeps the game's compressed texture memory: a heavy OneAlex Extended mission loads in ~17 s instead of ~40 s (see [Settings](#loading--faster-loading-all-experimental)).
+- **Direct3D 9Ex (experimental)** (`[System] D3D9Ex`): SH3Fix can create the game's device as a Direct3D 9Ex device and keep the game's textures and models in graphics-card memory only, instead of also keeping a copy inside the game's 4 GB. In a heavy OneAlex Extended mission (ultrawide, 4× supersampling) the game used 2625 MB instead of ~3260 MB. With it, `NoTextureCompression` costs only graphics-card memory (the same mission: 2608 MB with full 32-bit textures). Tested in GWX-KC and OneAlex Extended on an NVIDIA card.
 - **Flip-model presentation (experimental)** (`[System] FlipModel`, `MaxFrameLatency`, both need `D3D9Ex=1`): shows the picture through a flip-model swap chain, so Windows can put the game's frames on screen directly instead of composing the window (like exclusive fullscreen, without the mode switch): lower input lag, synced to the monitor's refresh rate. `MaxFrameLatency=1` stops the CPU from queueing several frames ahead. Tested in OneAlex Extended (menus, loading screens, a mission at the game's 120 fps cap, Alt-Tab).
 - **Higher-resolution rendering and supersampling** (`OutputWidth/OutputHeight`, `Supersample`): keep the game's 1920×1080 layout while rendering a sharper image. Supersampling renders at 2× or 4× the output size per axis before downsampling.
 - **Anisotropic filtering** (`[Display] AnisotropicFiltering`) sharpens textures seen at shallow angles. Set it to 16 to request up to 16×.
@@ -36,27 +37,17 @@ These are in the code but switched off in the shipped `sh3fix.ini`. They are new
 - **Sun glare and halo corrections.** The glare probe follows the sun when rendering above the game's layout resolution. In ultrawide, the halo and its marker follow the widened camera projection.
 
 ## Installation
-1. In the Silent Hunter 3 folder (next to `sh3.exe`), rename SH3 Enhancer's **`d3d9.dll`** to `d3d9.dll.enhancer` (or delete it). Its `d3d9.ini` is not read by SH3Fix; delete it, or keep it only if you may go back to SH3 Enhancer.
-2. Build `d3d9.dll` using the [instructions below](#building-from-source). Copy it and the repository's `sh3fix.ini` into the game folder.
+1. Close the game. In the Silent Hunter 3 folder (next to `sh3.exe`), move SH3 Enhancer's **`d3d9.dll`** and **`d3d9.ini`** out of the folder (keep them somewhere else if you may go back to SH3 Enhancer). SH3Fix does Enhancer's job and expects Windows' own Direct3D 9 underneath it. In OneAlex Extended nothing else uses Enhancer's `d3d9.dll`: only `Kernel.dll` imports a `d3d9.dll`, and without Enhancer's file Windows gives it its own.
+2. Build SH3Fix using the [instructions below](#building-from-source). Copy `SH3Fix.act` and `sh3fix.ini` from the build folder for your game (`src\out\oae` or `src\out\gwx`) into the game folder. With JSGME, put the two files in a mod folder and enable it.
 3. Leave the game's `FullScreen=Yes` in `main.cfg` as it is. SH3Fix turns "fullscreen" into borderless fullscreen.
-4. Start the game as usual.
+4. Start the game as usual. `sh3fix.log` next to `sh3.exe` starts with `SH3Fix.act build: profile <game>`.
 
-To uninstall, delete SH3Fix's `d3d9.dll` and put SH3 Enhancer's back. Without either of them, GWX-KC's and OAE's interface does not fit the screen.
+To uninstall, delete `SH3Fix.act` and `sh3fix.ini` and put SH3 Enhancer's `d3d9.dll` and `d3d9.ini` back. Without either of them, GWX-KC's and OAE's interface does not fit the screen.
 
-SH3Fix takes the `d3d9.dll` slot, so it can't be combined with SH3 Enhancer. Another Direct3D 9 runtime such as DXVK goes in a subfolder instead and is named with `[System] D3D9Dll`:
-1. From a DXVK release, copy `x32/d3d9.dll` into a new folder `dxvk` in the game folder (not over SH3Fix's `d3d9.dll`).
-2. Set `D3D9Dll=dxvk\d3d9.dll` in `sh3fix.ini`. `sh3fix.log` then shows `d3d9 runtime: …\dxvk\d3d9.dll`.
-
-Optional, sharper textures: DXVK reads a `dxvk.conf` from the game folder (next to `sh3.exe`). A file with this line forces 16× anisotropic filtering, which makes the sea, decks and coastlines viewed at shallow angles sharper (tested in OneAlex Extended):
-```
-d3d9.samplerAnisotropy = 16
-```
-DXVK's log (`sh3_d3d9.log`, next to `sh3.exe`) then shows `Found config file: dxvk.conf` and the setting under `Effective configuration`. Delete the file to go back to DXVK's defaults.
-
-Other `d3d9.dll` proxies (e.g. ReShade's d3d9 build) are untested.
+Other Direct3D 9 runtimes or proxies in the game folder (DXVK, ReShade's d3d9 build) are not supported by SH3Fix.act. The former `d3d9.dll` build's `[System] D3D9Dll` setting is ignored (logged in `sh3fix.log`).
 
 ## Settings (`sh3fix.ini`)
-All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections below. For on/off keys, 1 = on and 0 = off. The defaults are the values in the shipped file. SH3Fix writes **`sh3fix.log`** next to `sh3.exe`: its settings, which fixes were applied, memory use after each load (`memory after load: … address space used … free …`) and, if the game crashes, where. Include it with any bug report.
+All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections below. For on/off keys, 1 = on and 0 = off. The defaults are the values in the reference file `src\Sh3Fix\sh3fix.ini`; each game's build changes some of them ([profiles](#builds-per-game-profiles)). SH3Fix writes **`sh3fix.log`** next to `sh3.exe`: its settings, which fixes were applied, memory use after each load (`memory after load: … address space used … free …`) and, if the game crashes, where. Include it with any bug report.
 
 ### `[Display]` — window, mouse and dialogs
 | Key | Default | Meaning |
@@ -77,7 +68,7 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | Key | Default | Meaning |
 |---|---|---|
 | `OutputWidth` / `OutputHeight` | 0 | Render size at the game's aspect ratio, or `-1` for the largest size that fits the monitor. 0 = the game's size. Ultrawide uses the full monitor instead |
-| `Supersample` | 1 | 1 = off. 2 or 4 render at that multiple per axis, then downsample. Costs GPU time and memory. With DXVK (`[System] D3D9Dll`) and black bars, 1 becomes 2 |
+| `Supersample` | 1 | 1 = off. 2 or 4 render at that multiple per axis, then downsample. Costs GPU time and memory |
 | `AnisotropicFiltering` | 0 | 0 or 1 = off. 2–16 upgrades linear texture minification up to the device's supported level. Point sampling and the game's magnification and mipmap filters are preserved. |
 | `FixSunGlareProbe` | 1 | Remap the sun-glare probe when the real backbuffer is larger than the game's layout resolution |
 | `SunGlareCountScale` | 1 | Normalise the remapped probe's sample count so higher render resolutions keep the game's glare strength |
@@ -102,10 +93,9 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `AlwaysActive` | 0 | Optional: keep the game running at full speed while another window is in front (keyboard/mouse reading still pauses) |
 | `BackgroundAudio` | 0 | Optional: keep the sound playing while another window is in front |
 | `NoPowerThrottling` | 0 | Optional: stop Windows 11 from throttling the game (EcoQoS) while it is in the background |
-| `D3D9Ex` | 0 | **Experimental**, Windows' own `d3d9.dll` only (ignored with `D3D9Dll`). 1 = run the game on a Direct3D 9Ex device: textures and models live in graphics-card memory only, filled through a temporary copy while loading, so they no longer take the game's 4 GB. 2 = lockable textures instead (uses *more* memory; for comparison only). 0 = the game's own device |
+| `D3D9Ex` | 0 | **Experimental.** 1 = run the game on a Direct3D 9Ex device: textures and models live in graphics-card memory only, filled through a temporary copy while loading, so they no longer take the game's 4 GB. 2 = lockable textures instead (uses *more* memory; for comparison only). 0 = the game's own device |
 | `FlipModel` | 0 | **Experimental**, needs `D3D9Ex=1`. 1 = present through a flip-model swap chain (`D3DSWAPEFFECT_FLIPEX`): lower input lag, synced to the monitor's refresh rate. 0 = the game's own presentation |
 | `MaxFrameLatency` | 0 | **Experimental**, needs `D3D9Ex=1`. How many frames the CPU may queue ahead of the graphics card, 1–16 (1 = lowest input lag). 0 = Direct3D's default (3) |
-| `D3D9Dll` | (empty) | **Experimental.** The Direct3D 9 runtime to use, e.g. `dxvk\d3d9.dll` for DXVK in a subfolder (relative to the game folder, or a full path). Empty, or a file that doesn't exist = Windows' own `d3d9.dll`. With DXVK and black bars, `Supersample=1` is raised to 2 automatically, so DXVK can stay on its fast drawing path |
 
 ### `[Startup]` — startup videos
 
@@ -114,13 +104,13 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `SkipIntro` | 0 | 1 skips the logo and intro videos at startup. |
 
 ### `[Loading]` — faster loading (all experimental)
-All three options are **experimental** and off in the shipped file. Turn them on one at a time; if the game misbehaves, turn the last one off again and report it with `sh3fix.log`.
+All three options are **experimental** and off in the reference file (on in the OAE build). Turn them on one at a time; if the game misbehaves, turn the last one off again and report it with `sh3fix.log`.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `LoadScreenMaxFps` | 0 | **Experimental.** Most loading-screen frames per second, e.g. 10 (the game redraws it 50–100 times a second and waits for the graphics card each time). 0 = the game's behaviour |
 | `FastTextureCompression` | 0 | **Experimental.** 1 = compress textures to DXT with SH3Fix's own fast encoder (on several CPU threads) instead of the game's slow one, and build their smaller mip levels from the original pixels. Same memory as the game's own compression, so it works with Windows' Direct3D 9 too. 0 = the game's encoder |
-| `NoTextureCompression` | 0 | **Experimental.** 1 = don't compress textures to DXT on the CPU at every load; they get full 32-bit colour instead (no compression blocks). Saves most of the load time, but those textures need 4–8× the memory. Meant for use with `[System] D3D9Ex=1` or DXVK (`[System] D3D9Dll`), which keep it out of the game's 4 GB; with Windows' Direct3D 9 large mods (OneAlex Extended) may run short of memory in heavy missions, watch the `memory after load` lines in `sh3fix.log`. Takes the place of `FastTextureCompression` when on |
+| `NoTextureCompression` | 0 | **Experimental.** 1 = don't compress textures to DXT on the CPU at every load; they get full 32-bit colour instead (no compression blocks). Saves most of the load time, but those textures need 4–8× the memory. Meant for use with `[System] D3D9Ex=1`, which keeps it out of the game's 4 GB; with Windows' Direct3D 9 large mods (OneAlex Extended) may run short of memory in heavy missions, watch the `memory after load` lines in `sh3fix.log`. Takes the place of `FastTextureCompression` when on |
 | `FastLateBinding` | 0 | **Experimental.** 1 = answer the game's object-reference lookups during loading from an index instead of searching every object list again. 2 = check mode for bug reports (uses the game's answers, logs any difference) |
 
 ### `[Resolution]` and `[LoadScreens]` — game resolution (replaces SH3 Enhancer's `d3d9.ini`)
@@ -130,25 +120,31 @@ All three options are **experimental** and off in the shipped file. Turn them on
 | `[LoadScreens] Enabled` | 1 | Fit the loading screens to 16:9 |
 | `[LoadScreens] tx` / `ty` / `sx` / `sy` / `maxscale` | 0.044 / 0.0205 / 0.04 / 0.02 / true | Position and scale of the loading screens, same meaning as in SH3 Enhancer's `[LOADSCREENS]`; the defaults are GWX-KC's and OAE's values |
 
+### `[Screenshot]` — Print Screen screenshots
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | 1 | 1 = Print Screen (with any Alt/Ctrl/Shift/Win) and Win+Shift+S save the picture as shown as a PNG at the real render size, while the game is in front; Windows' own screenshot tools don't react, and the game's CTRL+F11 does nothing. 0 = Print Screen is Windows' again and CTRL+F11 saves the game's own BMP |
+| `Sound` | 1 | 1 = a short tick when a screenshot is taken |
+| `Folder` | Screenshots | Folder for the PNGs (`SH3_<date>_<time>.png`), relative to the game folder or a full path |
+
 ### `[Debug]` — troubleshooting
 | Key | Default | Meaning |
 |---|---|---|
 | `Log` | 0 | 1 = also write diagnostic lines to `sh3fix.log` (each distinct camera setup, viewport and full-screen overlay, widescreen side-area clears), useful for bug reports. 0 = a short log |
-| `TestExFallback` | 0 | With `[System] D3D9Ex` enabled, set this to 1 to give Kernel a plain Direct3D object and exercise the 9Ex device fallback. The result appears in `sh3fix.log`. |
 
 ## Known issues
 - With `Monitor` set to a monitor on a different graphics card than the primary one, Windows copies every frame between the cards (slower; untested).
-- The game is a 32-bit program limited to 4 GB of memory. Large mods use most of it in heavy missions (OneAlex Extended: ~3.3 GB with Windows' Direct3D 9). `NoTextureCompression` and `Supersample` add to that; with `[System] D3D9Ex=1` or DXVK (`[System] D3D9Dll`) they don't, and about 1.5 GB stay free. Memory grows by about 30–130 MB with every reload of a heavy mission (graphics driver/runtime memory, not the game); restart the game after many loads if `sh3fix.log` shows little free.
+- The game is a 32-bit program limited to 4 GB of memory. Large mods use most of it in heavy missions (OneAlex Extended: ~3.3 GB with Windows' Direct3D 9). `NoTextureCompression` and `Supersample` add to that; with `[System] D3D9Ex=1` they don't. Memory grows by about 30–130 MB with every reload of a heavy mission (graphics driver/runtime memory, not the game); restart the game after many loads if `sh3fix.log` shows little free.
 - Tested only with the setups above. Other mods that change `sh3.exe`, `Kernel.dll` or the menu layout may need adjustments. SH3Fix checks the code it patches and skips any patch whose bytes don't match; those lines appear in `sh3fix.log`.
 
 ## How it works (short)
-- The game's `Kernel.dll` loads `d3d9.dll` from the game folder. SH3Fix's `d3d9.dll` exports `Direct3DCreate9` and forwards it to the Windows `d3d9.dll` in `System32`, or to the runtime named by `[System] D3D9Dll` (e.g. DXVK); its hooks then sit on that runtime.
+- `sh3.exe` loads every `.act` in the game folder at start-up. By then the game's `Kernel.dll` has loaded Windows' `d3d9.dll` (SH3 Enhancer's is removed). SH3Fix.act hooks the body of that `d3d9.dll`'s `Direct3DCreate9`, so it sees the game's call even when another mod (OAE's reflection fix `winmm.dll`) sits between Kernel and Direct3D. The hooks on `sh3.exe` and `Kernel.dll` code are installed when the game window is created, after every other `.act` has loaded and patched its code.
 - It uses MinHook to redirect Windows and Direct3D 9 functions: it forces windowed mode at the native refresh rate and centres the picture when it is presented.
 - It sets the game's 1920x1080 backbuffer and adjusts the loading screens' projection matrix (its own implementation of what SH3 Enhancer does; no SH3 Enhancer code is used).
 - It remaps the mouse coordinate functions for calls from `sh3.exe`, and corrects the game's hardcoded 1024x768 assumptions for dialogs.
 - The optional faster loading skips most loading-screen presents, makes Kernel's texture loader use 32-bit uncompressed formats instead of compressing to DXT, and answers the late-binding object lookups from an ID index (only "not found" comes from the index; every hit is confirmed by the game's own lookup).
 - With `D3D9Ex`, the device is created through `Direct3DCreate9Ex`; textures the game asks for in the managed pool become default-pool textures, filled from a system-memory copy that is freed after loading, so no copy stays in the game's address space.
-- When Kernel receives a plain Direct3D object, SH3Fix tries to create the game's device from a new 9Ex object. If that fails, SH3Fix uses Kernel's plain object.
+- Kernel receives a plain Direct3D object; SH3Fix creates the game's device from a new 9Ex object. If that fails, SH3Fix uses Kernel's plain object.
 - With `FlipModel`, each frame is copied from the game's own backbuffer into an additional flip-model swap chain of the window's size, which is then presented. The game's own swap chain stays as it was (the game relies on its backbuffer keeping its contents).
 - Output scaling maps the game's viewports onto a larger backbuffer. Supersampling downsamples that backbuffer before presenting the frame.
 - In widescreen, `Kernel.dll`'s camera setup (`sCamera::SetParameters`) gets a wider horizontal field of view while the interface keeps its 1920×1080 layout.
@@ -157,9 +153,17 @@ All three options are **experimental** and off in the shipped file. Turn them on
 ## Building from source
 See `src/build.ps1`. It needs a portable [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (i686 target) and the [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/releases/tag/v1.3.4) source:
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File src\build.ps1 -LlvmMingw <llvm-mingw folder> -MinHook <minhook folder>
+powershell -NoProfile -ExecutionPolicy Bypass -File src\build.ps1 -LlvmMingw <llvm-mingw folder> -MinHook <minhook folder> [-Profile oae,gwx]
 ```
-The build produces `src\out\d3d9.dll`.
+The build produces `src\out\<profile>\SH3Fix.act` and `src\out\<profile>\sh3fix.ini` for every profile (or only the ones named with `-Profile`).
+
+### Builds per game (profiles)
+Each game's settings are a profile in `profiles\<name>.ini`: a header comment (it becomes the shipped file's header) and only the keys that differ from the reference `src\Sh3Fix\sh3fix.ini`, by section. The build writes the reference file with those values into `src\out\<name>\sh3fix.ini` and fails if a profile names a key the reference file doesn't have. The `SH3Fix.act` code is the same for every profile; its first log line names the profile. To add a game, add `profiles\<name>.ini`. `-Profile dev` builds `src\out\dev` with the reference file unchanged (the tests use it).
+
+| Profile | Game | Differs from the reference settings |
+|---|---|---|
+| `oae` | OneAlex Extended | `OutputWidth`/`OutputHeight=-1`, `D3D9Ex=1`, `LoadScreenMaxFps=10`, `FastTextureCompression=1`, `FastLateBinding=1` (the values tested in OAE) |
+| `gwx` | GWX | nothing (display fixes only) |
 
 ## Running the tests
 
@@ -174,7 +178,7 @@ Test output goes to `src\out\tests` by default. In the SH3 research workspace, t
 ## Files
 | File | |
 |---|---|
-| `sh3fix.ini` | Settings with defaults (copy it next to `sh3.exe`) |
+| `profiles/` | Per-game settings: `oae.ini`, `gwx.ini` (overrides of the reference `sh3fix.ini`) |
 | `MinHook-LICENSE.txt` | Licence of MinHook (BSD 2-clause), which is compiled into SH3Fix |
-| `src/` | Source code (`Sh3Fix/`: feature modules `*.c` with `sh3fix.h`, `proxy.c`, `d3d9.def`, `sh3fix.ini`) and build script |
+| `src/` | Source code (`Sh3Fix/`: feature modules `*.c` with `sh3fix.h`, the `.act` entry `act.c`, and the reference `sh3fix.ini`) and build script |
 | `src/tests/` | Unit tests, Direct3D smoke tests, and a manual DXT comparison tool |
