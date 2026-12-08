@@ -1305,21 +1305,21 @@ TEST(t_config_values) {
     write_ini("[System]\r\nD3D9Ex=1\r\n");
     g_altD3d9 = 0;
     load_config(GetModuleHandleA(NULL));
-    CHECK_I(cfg.d3d9ex, 1); CHECK_I(g_exRefused, 0);
+    CHECK_I(cfg.d3d9ex, 1);
     write_ini("[System]\r\nD3D9Ex=1\r\nFlipModel=1\r\nMaxFrameLatency=1\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_I(cfg.flip_model, 1); CHECK_I(cfg.frame_latency, 1);
     write_ini("[System]\r\nFlipModel=5\r\nMaxFrameLatency=99\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_I(cfg.flip_model, 1); CHECK_I(cfg.frame_latency, 0);
-    {   /* with D3D9Dll (an existing file): refused */
-        char ini[MAX_PATH * 2], sys[MAX_PATH];
+    {   /* D3D9Dll (an existing file): not supported by SH3Fix.act, System32's d3d9.dll and D3D9Ex stay */
+        char ini[MAX_PATH * 2], sys[MAX_PATH], want[MAX_PATH];
         GetSystemDirectoryA(sys, MAX_PATH);
         wsprintfA(ini, "[System]\r\nD3D9Ex=1\r\nD3D9Dll=%s\\d3d9.dll\r\n", sys);
         write_ini(ini);
         load_config(GetModuleHandleA(NULL));
-        CHECK_I(g_altD3d9, 1); CHECK_I(cfg.d3d9ex, 0); CHECK_I(g_exRefused, 1);
-        g_altD3d9 = 0; g_exRefused = 0;
+        wsprintfA(want, "%s\\d3d9.dll", sys);
+        CHECK_I(g_altD3d9, 0); CHECK_I(cfg.d3d9ex, 1); CHECK(!lstrcmpiA(real_d3d9_path(), want));
     }
     write_ini("[Display]\r\nMonitor=3\r\n");
     load_config(GetModuleHandleA(NULL));
@@ -1424,44 +1424,7 @@ TEST(t_d3d9ex) {
     p = D3DPOOL_DEFAULT; u = D3DUSAGE_RENDERTARGET;
     CHECK_I(ex_map(1, &u, &p), 0); CHECK_I(u, D3DUSAGE_RENDERTARGET);
 
-    /* who gets the 9Ex object: only Kernel.dll (here: this exe as "Kernel.dll"), or anyone without Kernel.dll */
-    /* fake Kernel code in g_kernelBuf: thunk `jmp [iat]` at +0x1000, `call thunk` at +0x2000, `call [iat]` at +0x3000,
-       `call other` at +0x4000 (thunk +0x1100 jumps through another slot) */
-    static void *iat, *iatOther;
-    iat = (void *)t_d3d9ex; iatOther = (void *)t_helpers;
-    BYTE *kb = g_kernelBuf; UINT_PTR lo = (UINT_PTR)kb, hi = lo + sizeof g_kernelBuf;
-    kb[0x1000] = 0xff; kb[0x1001] = 0x25; *(void ***)(kb + 0x1002) = &iat;
-    kb[0x1100] = 0xff; kb[0x1101] = 0x25; *(void ***)(kb + 0x1102) = &iatOther;
-    kb[0x2000] = 0xe8; *(LONG *)(kb + 0x2001) = 0x1000 - 0x2005;
-    kb[0x3000] = 0xff; kb[0x3001] = 0x15; *(void ***)(kb + 0x3002) = &iat;
-    kb[0x4000] = 0xe8; *(LONG *)(kb + 0x4001) = 0x1100 - 0x4005;
-    void *stk[32] = {0};
-    stk[0] = (void *)t_helpers; stk[1] = (void *)0x1234; stk[2] = kb + 0x2005;   /* hooked: Kernel's return 2 slots up */
-    CHECK_I(ex_wanted_range(stk, 32, lo, hi, (void *)t_d3d9ex), 3);
-    CHECK_I(ex_wanted_range(stk, 2, lo, hi, (void *)t_d3d9ex), 0);                 /* beyond the scan */
-    CHECK_I(ex_wanted_range(stk, 32, lo, hi, (void *)t_helpers), 0);               /* calls something else */
-    stk[2] = kb + 0x3006;                                                          /* call [iat] */
-    CHECK_I(ex_wanted_range(stk, 32, lo, hi, (void *)t_d3d9ex), 3);
-    stk[2] = kb + 0x2006;                                                          /* not after a call */
-    CHECK_I(ex_wanted_range(stk, 32, lo, hi, (void *)t_d3d9ex), 0);
-    stk[2] = kb + 0x4005;                                                          /* call through another thunk */
-    CHECK_I(ex_wanted_range(stk, 32, lo, hi, (void *)t_d3d9ex), 0);
-    stk[0] = kb + 0x2005;                                                          /* direct call */
-    CHECK_I(ex_wanted_range(stk, 32, lo, hi, (void *)t_d3d9ex), 1);
-    CHECK_I(ex_wanted_range(stk, 32, lo + 0x2006, hi, (void *)t_d3d9ex), 0);      /* outside the module */
-
-    CHECK_I(ex_wanted(stk, (void *)t_d3d9ex), 0);                                 /* option off */
-    cfg.d3d9ex = 1;
-    g_kernel = g_testLo;                                                           /* real image: size from its PE header */
-    stk[0] = (void *)t_helpers;
-    stk[2] = (void *)0x1234;
-    CHECK_I(ex_wanted(stk, (void *)t_d3d9ex), 0);
-    g_kernel = 0;
-    CHECK_I(ex_wanted(stk, (void *)t_d3d9ex), 1);                                 /* no Kernel.dll: everyone */
-    cfg.enabled = 0;
-    CHECK_I(ex_wanted(stk, (void *)t_d3d9ex), 0);
-    cfg.enabled = 1; g_kernel = (UINT_PTR)g_kernelBuf;
-    memset(kb + 0x1000, 0, 0x3100);
+    cfg.d3d9ex = 1; cfg.enabled = 1; g_kernel = (UINT_PTR)g_kernelBuf;
 
     /* the game's device: QueryInterface decides; hooks already "installed" (o_ExCreateTexture set) */
     SET_ORIG(o_ExCreateTexture, rec_ExTex); SET_ORIG(o_ExCreateCube, rec_ExCube); SET_ORIG(o_ExCreateVolume, rec_ExVol);

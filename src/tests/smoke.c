@@ -1,9 +1,10 @@
-// Smoke test for the built Sh3Fix d3d9.dll: loads it like Kernel.dll does (by its own path, next to its sh3fix.ini),
-// creates a "3D-Engine" window and drives a real D3D9 device through the hooked calls (CreateDevice, SetViewport,
+// Smoke test for the built SH3Fix.act: loads System32's d3d9.dll, then the .act by its own path (next to its
+// sh3fix.ini) as sh3.exe's .act loader does, creates a "3D-Engine" window and drives a real D3D9 device from
+// System32's (hooked) Direct3DCreate9 through the hooked calls (CreateDevice, SetViewport,
 // SetTransform, StretchRect, SetRenderTarget, Clear, Present, Reset) and managed textures/buffers the way the game uses
 // them (lock, fill, draw, Reset, read back; on a 9Ex device, [System] D3D9Ex, they must come out in the default pool). Catches wiring mistakes the unit tests can't:
 // wrong vtable indices, hooks not enabled, crashes in DllMain.
-// Usage: smoke.exe <path to d3d9.dll> <plain|scaled|ws> [expected real width height]
+// Usage: smoke.exe <path to SH3Fix.act> <plain|scaled|ws|aniso> [expected real width height]
 //   The test folder's sh3fix.ini must set Borderless=0 (the window stays hidden).
 //   plain: real backbuffer = game size (1920x1080); scaled: the given size; ws: the primary monitor if wider than 16:9.
 // Image base 0x01000000 (see run_tests.ps1): the plugin's fixed sh3.exe addresses must not point into this exe.
@@ -296,13 +297,18 @@ static void check_anisotropy(IDirect3DDevice9 *dev, int enabled) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3) { printf("usage: smoke.exe <d3d9.dll> <plain|scaled|ws|aniso> [w h]\n"); return 2; }
+    if (argc < 3) { printf("usage: smoke.exe <SH3Fix.act> <plain|scaled|ws|aniso> [w h]\n"); return 2; }
     const char *mode = argv[2];
+    /* As in the game: Kernel.dll's static import has loaded System32's d3d9.dll before the .act loader runs. */
+    HMODULE sys = LoadLibraryA("d3d9.dll");
+    if (!sys) { printf("FAIL: LoadLibrary d3d9.dll: %lu\n", GetLastError()); return 1; }
     HMODULE dll = LoadLibraryA(argv[1]);
     if (!dll) { printf("FAIL: LoadLibrary %s: %lu\n", argv[1], GetLastError()); return 1; }
-    IDirect3D9 *(WINAPI *create)(UINT) = (IDirect3D9 *(WINAPI *)(UINT))GetProcAddress(dll, "Direct3DCreate9");
-    CHECK(create != NULL, "no Direct3DCreate9 export");
     CHECK(GetProcAddress(dll, "SH3FixBuild") != NULL, "no SH3FixBuild export");
+    CHECK(GetProcAddress(dll, "Direct3DCreate9") == NULL, "SH3Fix.act exports Direct3DCreate9");
+    /* System32's export, hooked by the .act */
+    IDirect3D9 *(WINAPI *create)(UINT) = (IDirect3D9 *(WINAPI *)(UINT))GetProcAddress(sys, "Direct3DCreate9");
+    CHECK(create != NULL, "no Direct3DCreate9 in d3d9.dll");
     if (!create) return 1;
 
     WNDCLASSA wc = {0}; wc.lpfnWndProc = wndproc; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "3D-Engine";

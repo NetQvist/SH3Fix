@@ -1,14 +1,13 @@
 // main.c - DllMain, config, log, hook helpers, crash log. See sh3fix.h for the module map and docs/sh3fix.md.
-// Sh3Fix's DllMain runs at process start (Kernel.dll's static d3d9 import), under the loader lock: only hooks and
-// logging here, no LoadLibrary (proxy.c loads the system d3d9 on the game's first Direct3DCreate9 call).
+// SH3Fix.act's DllMain runs when sh3.exe's .act loader loads it, under the loader lock: only hooks and logging here,
+// no LoadLibrary (System32's d3d9.dll is already loaded through Kernel.dll's static import; act.c hooks it).
 #include "sh3fix.h"
 
 Config cfg;
 UINT_PTR g_kernel;
 
-/* Marker export. build.ps1 recognises our d3d9.dll by this name (anything else is renamed away as SH3 Enhancer's), and
-   the archived sh3fix.act (src/Sh3FixLegacy) switches itself off when the loaded d3d9.dll has it. */
-__declspec(dllexport) int SH3FixBuild(void) { return 2; }
+/* Marker export: identifies a SH3Fix module (the smoke test checks it). */
+__declspec(dllexport) int SH3FixBuild(void) { return 3; }
 
 /* ---------- log ---------- */
 CRITICAL_SECTION g_lock;
@@ -23,6 +22,25 @@ void slog(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
     fputc('\n', g_log); fflush(g_log);
     LeaveCriticalSection(&g_lock);
+}
+
+/* A module's export, read from its export table. Not GetProcAddress: OAE's Reflection Fix rewrites the .act's IAT
+   entries, and the system d3d9 exports used here are never forwarders (a forwarder gives NULL). */
+void *pe_export(void *module, const char *name) {
+    BYTE *b = (BYTE *)module;
+    if (!b) return NULL;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dd->VirtualAddress) return NULL;
+    IMAGE_EXPORT_DIRECTORY *ex = (IMAGE_EXPORT_DIRECTORY *)(b + dd->VirtualAddress);
+    DWORD *names = (DWORD *)(b + ex->AddressOfNames), *funcs = (DWORD *)(b + ex->AddressOfFunctions);
+    WORD *ords = (WORD *)(b + ex->AddressOfNameOrdinals);
+    for (DWORD i = 0; i < ex->NumberOfNames; i++)
+        if (!strcmp((char *)b + names[i], name)) {
+            DWORD rva = funcs[ords[i]];
+            return rva >= dd->VirtualAddress && rva < dd->VirtualAddress + dd->Size ? NULL : b + rva;
+        }
+    return NULL;
 }
 
 int seen_first(void *table, int *n, int cap, const void *key, size_t size) {
@@ -102,26 +120,17 @@ int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize) {
     return ok || wantPrimary;
 }
 
-/* [System] D3D9Dll: the Direct3D 9 runtime to forward to and hook, e.g. DXVK's d3d9.dll in a subfolder
-   (`dxvk\d3d9.dll`, relative to this DLL's folder, or a full path). Empty or unusable (missing, or this DLL itself):
-   System32's d3d9.dll (SysWOW64 for the 32-bit game). */
+/* The Direct3D 9 runtime SH3Fix hooks: System32's d3d9.dll (SysWOW64 for the 32-bit game). The former [System] D3D9Dll
+   setting (another runtime such as DXVK, from the former d3d9.dll build) is not supported by SH3Fix.act: logged, ignored.
+   g_altD3d9 stays 0; device.c keeps its other-runtime paths for a later D3D9Dll in the .act. */
 int g_altD3d9;
-static int g_exRefused;   /* [System] D3D9Ex=1 switched off because D3D9Dll is set */
 static void resolve_d3d9_dll(HINSTANCE self, const char *ini) {
-    char want[MAX_PATH], full[MAX_PATH], me[MAX_PATH];
+    char want[MAX_PATH];
+    (void)self;
     GetPrivateProfileStringA("System", "D3D9Dll", "", want, MAX_PATH, ini);
-    cfg.d3d9_dll[0] = 0;
-    if (want[0]) {
-        int absolute = want[1] == ':' || (want[0] == '\\' && want[1] == '\\');
-        if (absolute) lstrcpynA(full, want, MAX_PATH); else path_next_to(self, want, full);
-        GetModuleFileNameA(self, me, MAX_PATH);
-        if (GetFileAttributesA(full) != INVALID_FILE_ATTRIBUTES && lstrcmpiA(full, me)) { lstrcpyA(cfg.d3d9_dll, full); g_altD3d9 = 1; }
-    }
-    if (!cfg.d3d9_dll[0]) {
-        GetSystemDirectoryA(cfg.d3d9_dll, MAX_PATH);
-        lstrcatA(cfg.d3d9_dll, "\\d3d9.dll");
-        if (want[0]) slog("D3D9Dll=%s not usable, using %s", want, cfg.d3d9_dll);
-    }
+    GetSystemDirectoryA(cfg.d3d9_dll, MAX_PATH);
+    lstrcatA(cfg.d3d9_dll, "\\d3d9.dll");
+    if (want[0]) slog("D3D9Dll=%s: not supported by SH3Fix.act, using %s", want, cfg.d3d9_dll);
 }
 const char *real_d3d9_path(void) { return cfg.d3d9_dll; }
 
@@ -167,8 +176,6 @@ void load_config(HINSTANCE self) {
     resolve_d3d9_dll(self, ini);
     cfg.d3d9ex = I("System", "D3D9Ex", 0);
     if (cfg.d3d9ex < 0 || cfg.d3d9ex > 2) cfg.d3d9ex = 1;   /* 1 = static textures + staging, 2 = dynamic textures */
-    g_exRefused = cfg.d3d9ex && g_altD3d9;   /* Windows' d3d9 only: DXVK keeps managed copies out itself (docs/d3d9ex.md) */
-    if (g_exRefused) cfg.d3d9ex = 0;
     cfg.flip_model = I("System", "FlipModel", 0) ? 1 : 0;
     cfg.frame_latency = I("System", "MaxFrameLatency", 0);
     if (cfg.frame_latency < 0 || cfg.frame_latency > 16) cfg.frame_latency = 0;
@@ -180,9 +187,9 @@ void load_config(HINSTANCE self) {
     cfg.disp_w = I("Resolution", "DisplayWidth", 1920);
     cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
     cfg.ls_enabled = I("LoadScreens", "Enabled", 1);
+    cfg.shot_enabled = I("Screenshot", "Enabled", 1);
+    cfg.shot_sound = I("Screenshot", "Sound", 1);
     cfg.debug_log = I("Debug", "Log", 0);
-    cfg.test_ex_fallback = I("Debug", "TestExFallback", 0);
-    if (cfg.test_ex_fallback) slog("[Debug] TestExFallback=1: Kernel.dll's Direct3DCreate9 call gets the plain object (tests the D3D9Ex fallback)");
 #undef I
     cfg.ls_tx = ini_float("LoadScreens", "tx", 0.044f, ini);
     cfg.ls_ty = ini_float("LoadScreens", "ty", 0.0205f, ini);
@@ -190,6 +197,7 @@ void load_config(HINSTANCE self) {
     cfg.ls_sy = ini_float("LoadScreens", "sy", 0.02f, ini);
     cfg.ls_maxscale = ini_bool("LoadScreens", "maxscale", 1, ini);
     GetPrivateProfileStringA("Display", "Monitor", "0", cfg.monitor, sizeof cfg.monitor, ini);
+    GetPrivateProfileStringA("Screenshot", "Folder", "Screenshots", cfg.shot_folder, sizeof cfg.shot_folder, ini);
     cfg.sun_halo_strength = ini_float("Display", "SunHaloStrength", 1.0f, ini);
     if (!(cfg.sun_halo_strength >= 0.0f)) cfg.sun_halo_strength = 1.0f;   /* negative or NaN */
     if (cfg.sun_halo_strength > 10.0f) cfg.sun_halo_strength = 10.0f;
@@ -205,13 +213,14 @@ static void log_config(void) {
     slog("alwaysActive=%d backgroundAudio=%d noPowerThrottling=%d relayLowLevelHooks=%d", cfg.always_active,
          cfg.background_audio, cfg.no_power_throttling, cfg.relay_ll_hooks);
     slog("d3d9 runtime: %s", cfg.d3d9_dll);
-    if (g_exRefused) slog("D3D9Ex=1 ignored: only for Windows' own d3d9.dll, not with [System] D3D9Dll");
     if ((cfg.flip_model || cfg.frame_latency) && !cfg.d3d9ex)
         slog("FlipModel/MaxFrameLatency ignored: they need D3D9Ex=1 (a Direct3D 9Ex device)");
     else if (cfg.flip_model || cfg.frame_latency)
         slog("flipModel=%d maxFrameLatency=%d", cfg.flip_model, cfg.frame_latency);
     if (cfg.d3d9ex) slog("D3D9Ex=%d: the game gets a Direct3D 9Ex device; managed buffers go to the default pool, managed textures %s",
                          cfg.d3d9ex, cfg.d3d9ex == 1 ? "become static default textures filled through staging copies" : "become dynamic default textures");
+    slog("screenshot=%d sound=%d folder=%s", cfg.shot_enabled, cfg.shot_sound, cfg.shot_folder);
+    slog("skipIntro=%d anisotropicFiltering=%d", cfg.skip_intro, cfg.anisotropic_filtering);
     slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
          cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
     slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
@@ -291,7 +300,7 @@ void log_memory(const char *when) {
 /* ---------- crash log ---------- */
 /* Logs the first access violations (module+offset, registers, scene-effect state, return addresses found on the
    stack) and lets the game's own handling continue. Logging only. */
-static void mod_of(UINT_PTR a, char *out, int n) {
+void mod_of(UINT_PTR a, char *out, int n) {
     HMODULE m = NULL; char path[MAX_PATH], *b;
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m &&
         GetModuleFileNameA(m, path, MAX_PATH)) {
@@ -399,6 +408,7 @@ static void install(HINSTANCE self) {
     path_next_to(self, "sh3fix.log", path);
     g_log = fopen(path, "w");
     load_config(self);
+    slog("SH3Fix.act build: %s", act_build());
     log_config();
     if (!cfg.enabled) return;
 
@@ -426,7 +436,20 @@ static void install(HINSTANCE self) {
 
     AddVectoredExceptionHandler(0, crash_veh);
     MH_Initialize();
+    g_mainTid = GetCurrentThreadId();
     install_window_hooks();
+    install_exit_trace();
+    act_attach();   /* act.c: hook System32's Direct3DCreate9 */
+    /* Game-code hooks wait for the game window (window.c, h_CreateWindowExA), so every .act has loaded and patched first and
+       the byte checks see their changes. */
+    slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
+}
+
+/* sh3.exe and Kernel.dll code hooks, installed when the game window is created (window.c): after the .act loader and
+   before Init3DEngine, the intro and the menu. */
+void install_game_code_hooks(void) {
+    static int done;
+    if (done++) return;
     install_focus_hooks();
     install_game_size_hooks();
     install_dialog_cursor_fix();
@@ -437,7 +460,6 @@ static void install(HINSTANCE self) {
         install_widescreen_hooks();
         install_interface_hooks();
     }
-    /* Our Direct3DCreate9 export (proxy.c) hooks the system d3d9 on the game's first call. */
     slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
 }
 
