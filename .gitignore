@@ -1,10 +1,3 @@
 src/out/
 *.log
 *.dll
-# Our unit/smoke tests (src/tests in the private repo) are not published
-tests/
-src/tests/
-unit*.c
-smoke*.c
-sh3fix_all.h
-run_tests.ps1
