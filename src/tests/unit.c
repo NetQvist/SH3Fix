@@ -1312,14 +1312,26 @@ TEST(t_config_values) {
     write_ini("[System]\r\nFlipModel=5\r\nMaxFrameLatency=99\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_I(cfg.flip_model, 1); CHECK_I(cfg.frame_latency, 0);
-    {   /* D3D9Dll (an existing file): not supported by SH3Fix.act, System32's d3d9.dll and D3D9Ex stay */
-        char ini[MAX_PATH * 2], sys[MAX_PATH], want[MAX_PATH];
-        GetSystemDirectoryA(sys, MAX_PATH);
-        wsprintfA(ini, "[System]\r\nD3D9Ex=1\r\nD3D9Dll=%s\\d3d9.dll\r\n", sys);
+    {   /* D3D9Dll naming System32's own d3d9.dll: not another runtime, D3D9Ex stays */
+        char ini[MAX_PATH * 2];
+        wsprintfA(ini, "[System]\r\nD3D9Ex=1\r\nD3D9Dll=%s\r\n", system_d3d9_path());
         write_ini(ini);
         load_config(GetModuleHandleA(NULL));
-        wsprintfA(want, "%s\\d3d9.dll", sys);
-        CHECK_I(g_altD3d9, 0); CHECK_I(cfg.d3d9ex, 1); CHECK(!lstrcmpiA(real_d3d9_path(), want));
+        CHECK_I(g_altD3d9, 0); CHECK_I(cfg.d3d9ex, 1); CHECK_I(g_exRefused, 0);
+        CHECK(!lstrcmpiA(real_d3d9_path(), system_d3d9_path()));
+    }
+    {   /* D3D9Dll (another existing file, here this test exe): used, D3D9Ex refused */
+        char ini[MAX_PATH * 2], me[MAX_PATH];
+        GetModuleFileNameA(NULL, me, MAX_PATH);
+        wsprintfA(ini, "[System]\r\nD3D9Ex=1\r\nD3D9Dll=%s\r\n", me);
+        write_ini(ini);
+        load_config(GetModuleHandleA(NULL));
+        CHECK_I(g_altD3d9, 1); CHECK_I(cfg.d3d9ex, 0); CHECK_I(g_exRefused, 1);
+        CHECK(!lstrcmpiA(real_d3d9_path(), me));
+        write_ini("[System]\r\nD3D9Dll=no\\such.dll\r\n");   /* missing: System32's */
+        load_config(GetModuleHandleA(NULL));
+        CHECK_I(g_altD3d9, 0); CHECK(!lstrcmpiA(real_d3d9_path(), system_d3d9_path()));
+        g_exRefused = 0;
     }
     write_ini("[Display]\r\nMonitor=3\r\n");
     load_config(GetModuleHandleA(NULL));
@@ -1424,7 +1436,45 @@ TEST(t_d3d9ex) {
     p = D3DPOOL_DEFAULT; u = D3DUSAGE_RENDERTARGET;
     CHECK_I(ex_map(1, &u, &p), 0); CHECK_I(u, D3DUSAGE_RENDERTARGET);
 
+    /* act.c: the game's Direct3DCreate9 call is Kernel.dll's (here g_kernelBuf as "Kernel.dll"): a return address into
+       it, right after a call, within the scanned stack slots */
+    {
+        BYTE *kb = g_kernelBuf; UINT_PTR lo = (UINT_PTR)kb, hi = lo + sizeof g_kernelBuf;
+        kb[0x2000] = 0xe8;                                   /* call rel32: returns to +0x2005 */
+        kb[0x3000] = 0xff; kb[0x3001] = 0x15;                /* call [abs]: returns to +0x3006 */
+        kb[0x4000] = 0xff; kb[0x4001] = 0xd0;                /* call eax: returns to +0x4002 */
+        void *stk[32] = {0};
+        stk[0] = (void *)t_helpers; stk[1] = (void *)0x1234; stk[2] = kb + 0x2005;   /* a shim's frames, then Kernel */
+        CHECK_I(act_kernel_call(stk, 32, lo, hi), 1);
+        CHECK_I(act_kernel_call(stk, 2, lo, hi), 0);                                 /* beyond the scan */
+        stk[2] = kb + 0x3006; CHECK_I(act_kernel_call(stk, 32, lo, hi), 1);
+        stk[2] = kb + 0x4002; CHECK_I(act_kernel_call(stk, 32, lo, hi), 1);
+        stk[2] = kb + 0x2006; CHECK_I(act_kernel_call(stk, 32, lo, hi), 0);          /* not after a call */
+        stk[2] = (void *)t_helpers; CHECK_I(act_kernel_call(stk, 32, lo, hi), 0);   /* outside Kernel */
+        CHECK_I(act_kernel_call(stk, 32, 0, 0), 1);                                  /* no Kernel.dll: everyone */
+        memset(kb + 0x2000, 0, 0x2010);
+    }
     cfg.d3d9ex = 1; cfg.enabled = 1; g_kernel = (UINT_PTR)g_kernelBuf;
+
+    /* uifilter.c: linear flag for the UI loaders' textures only, and with UiFilter=1 only when the interface is scaled */
+    {
+        int oldUi = cfg.ui_filter, oldOw = cfg.out_w, oldOh = cfg.out_h, oldSs = cfg.supersample, oldWs = cfg.widescreen;
+        LONG oldBb = g_bbW, oldReal = g_realW;
+        CHECK_I(uif_site(0x0050d9e0 + 0x40), 0); CHECK_I(uif_site(0x004cc320 + 0x100), 1); CHECK_I(uif_site(0x004d0e00), 5);
+        CHECK_I(uif_site(0x004d0ec0), -1); CHECK_I(uif_site(0x004cc5d0), -1); CHECK_I(uif_site(0x00401000), -1);
+        cfg.ui_filter = 0; CHECK_I(uif_flags(0x21, 0x0050da50), 0x21);                         /* off */
+        cfg.ui_filter = 2; CHECK_I(uif_flags(0x21, 0x0050da50), 0x29);                         /* always */
+        CHECK_I(uif_flags(0x40, 0x00501234), 0x40);                                            /* not a UI loader */
+        cfg.ui_filter = 1; g_bbW = 1920; g_realW = 0;
+        CHECK_I(uif_flags(0x21, 0x0050da50), 0x21);                                            /* not scaled */
+        g_realW = 2560; CHECK_I(uif_flags(0x21, 0x0050da50), 0x29);                            /* output scaled */
+        CHECK_I(uif_flags(0x29, 0x004cf600), 0x29);                                            /* already linear */
+        g_bbW = 0; g_realW = 0; cfg.out_w = cfg.out_h = 0; cfg.supersample = 1; cfg.widescreen = 0;
+        CHECK_I(uif_flags(0x21, 0x0050da50), 0x21);                                            /* no device: settings say no */
+        cfg.out_w = cfg.out_h = -1; CHECK_I(uif_flags(0x21, 0x0050da50), 0x29);                /* settings say scaled */
+        cfg.ui_filter = oldUi; cfg.out_w = oldOw; cfg.out_h = oldOh; cfg.supersample = oldSs; cfg.widescreen = oldWs;
+        g_bbW = oldBb; g_realW = oldReal;
+    }
 
     /* the game's device: QueryInterface decides; hooks already "installed" (o_ExCreateTexture set) */
     SET_ORIG(o_ExCreateTexture, rec_ExTex); SET_ORIG(o_ExCreateCube, rec_ExCube); SET_ORIG(o_ExCreateVolume, rec_ExVol);

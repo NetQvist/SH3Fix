@@ -16,4 +16,5 @@
 #include "../Sh3Fix/ex.c"
 #include "../Sh3Fix/screenshot.c"
 #include "../Sh3Fix/trace.c"
+#include "../Sh3Fix/uifilter.c"
 #include "../Sh3Fix/act.c"
