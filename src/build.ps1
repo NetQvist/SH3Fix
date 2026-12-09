@@ -1,9 +1,10 @@
-# Build SH3Fix.act (a 32-bit Windows DLL that sh3.exe's .act loader loads) from Sh3Fix\*.c, once per game profile.
+# Build sh3fix.act (a 32-bit Windows DLL that sh3.exe's .act loader loads) from Sh3Fix\*.c, once per game profile.
 # SH3Fix replaces SH3 Enhancer: remove Enhancer's d3d9.dll (and d3d9.ini) from the game folder before installing.
 #
 # Profiles: one settings file per game in ..\profiles\<name>.ini (oae, gwx). Each holds a header comment and the
 # keys that differ from the reference settings in Sh3Fix\sh3fix.ini; the build writes the merged sh3fix.ini next to
-# that profile's SH3Fix.act. The binary is the same code for every profile; only its log line names the profile.
+# that profile's sh3fix.act. Files in ..\profiles\<name>\ (the OAE build's README.txt and CHECKLIST.txt) are copied
+# into that build's output. The binary is the same code for every profile; only its log line names the profile.
 #
 # Requirements (portable, no install needed):
 #   - llvm-mingw (any recent release with the i686 target), e.g. llvm-mingw-20261020-msvcrt-x86_64
@@ -12,8 +13,8 @@
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -LlvmMingw <llvm-mingw folder> -MinHook <minhook folder> [-Profile oae,gwx]
-# Output: .\out\<profile>\SH3Fix.act and .\out\<profile>\sh3fix.ini for each profile (default: all of them).
-#   -Profile dev: .\out\dev\SH3Fix.act with the reference sh3fix.ini unchanged (the tests use it).
+# Output: .\out\<profile>\sh3fix.act and .\out\<profile>\sh3fix.ini for each profile (default: all of them).
+#   -Profile dev: .\out\dev\sh3fix.act with the reference sh3fix.ini unchanged (the tests use it).
 param(
     [Parameter(Mandatory = $true)][string]$LlvmMingw,
     [Parameter(Mandatory = $true)][string]$MinHook,
@@ -59,11 +60,21 @@ foreach ($p in $Profile) {
     if ($p -ne "dev" -and $known -notcontains $p) { throw "unknown profile '$p' (known: dev, $($known -join ', '))" }
     $out = Join-Path $PSScriptRoot "out\$p"
     New-Item -ItemType Directory -Force $out | Out-Null
+    # Windows keeps an existing file's name case when it is overwritten: remove the old output (any case) first
+    foreach ($old in @(Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -ieq "sh3fix.act" })) { Remove-Item -LiteralPath $old.FullName }
     & i686-w64-mingw32-clang -O2 -Wall -Wno-unused-function -shared -static -static-libgcc "-I$MinHook\include" `
-        "-DSH3FIX_PROFILE_NAME=$p" @srcs -o "$out\SH3Fix.act" -luser32 -lgdi32 -lkernel32
+        "-DSH3FIX_PROFILE_NAME=$p" @srcs -o "$out\sh3fix.act" -luser32 -lgdi32 -lkernel32
     if ($LASTEXITCODE -ne 0) { throw "build failed ($p)" }
     if ($p -eq "dev") { $ini = @(Get-Content -LiteralPath $baseIni) }
     else { $ini = Merge-Ini $baseIni (Join-Path $profileDir "$p.ini") }
     [IO.File]::WriteAllText((Join-Path $out "sh3fix.ini"), (($ini -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
-    Write-Host "built $out\SH3Fix.act and sh3fix.ini ($p)"
+    # Build-specific files (profiles\<name>\, e.g. the OAE README.txt and CHECKLIST.txt), copied as they are
+    $extra = Join-Path $profileDir $p
+    if ($p -ne "dev" -and (Test-Path -LiteralPath $extra)) {
+        foreach ($x in Get-ChildItem -LiteralPath $extra -File) {
+            if ($x.Name -in @("sh3fix.act", "sh3fix.ini")) { throw "${extra}: $($x.Name) would overwrite the build output" }
+            Copy-Item -LiteralPath $x.FullName -Destination $out
+        }
+    }
+    Write-Host "built $out\sh3fix.act and sh3fix.ini ($p)"
 }

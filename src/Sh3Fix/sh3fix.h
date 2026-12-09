@@ -1,4 +1,4 @@
-// Sh3Fix - display fixes for Silent Hunter 3 on modern Windows, built as SH3Fix.act (loaded by sh3.exe's .act loader;
+// Sh3Fix - display fixes for Silent Hunter 3 on modern Windows, built as sh3fix.act (loaded by sh3.exe's .act loader;
 // replaces SH3 Enhancer, whose d3d9.dll is removed from the game folder). Shared declarations of the plugin's modules:
 //   main.c       DllMain, config (sh3fix.ini), log, hook helpers, crash log
 //   window.c     game window (borderless), mode-change blocking, cursor clip, mouse remap, low-level hook relay
@@ -10,9 +10,10 @@
 //   gamesize.c   game object size, menu layout file, event camera view, centred message box
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
+//   uifilter.c   UiFilter: linear filtering for fonts and menu bitmaps when the interface is scaled
 //   screenshot.c Print Screen: the shown frame saved as a PNG (WIC on a worker thread) in [Screenshot] Folder, a tick
 //   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
-//   act.c        the SH3Fix.act entry: System32's Direct3DCreate9 hook, build/profile string
+//   act.c        the sh3fix.act entry: System32's Direct3DCreate9 hook, build/profile string
 // Game addresses and object layouts used here are documented in docs/sh3fix.md, docs/display.md and docs/binaries/.
 #ifndef SH3FIX_H
 #define SH3FIX_H
@@ -34,6 +35,7 @@ typedef struct {
     int fix_dialog_cursor, no_dialog_warp;
     char monitor[64];                         /* Monitor: "0"/empty = primary, N = DISPLAYN, or a device name */
     int fix_sun_probe, sun_count_scale;
+    int ui_filter;                            /* UiFilter: 0 = game's, 1 = linear UI textures when scaled, 2 = always (uifilter.c) */
     float sun_halo_strength;                  /* SunHaloStrength: halo brightness multiplier, 1 = the game's */
     /* [Widescreen] */
     int widescreen, correct_aspect, widen_scene_effects, clip_interface, widen_overlays, slideouts_to_edge;
@@ -42,7 +44,7 @@ typedef struct {
     int relay_ll_hooks, always_active, background_audio, no_power_throttling;
     int d3d9ex;                               /* D3D9Ex: 9Ex device, managed -> default pool; 1 = static textures + staging, 2 = dynamic textures */
     int flip_model, frame_latency;            /* FlipModel, MaxFrameLatency (9Ex device only; device.c) */
-    char d3d9_dll[MAX_PATH];                  /* System32's d3d9.dll (the runtime hooked) */
+    char d3d9_dll[MAX_PATH];                  /* D3D9Dll resolved to a full path; System32's d3d9.dll when not set */
     /* [Startup] */
     int skip_intro;
     /* [Resolution]: game backbuffer size (DisplayWidth/Height); 0 = the game's own 1024x768 */
@@ -119,8 +121,9 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 
 /* ---------- hook helpers ---------- */
 int readable(const void *p, size_t n);   /* committed, readable memory */
-extern int g_altD3d9;                    /* another d3d9 runtime (DXVK) in use: always 0 in SH3Fix.act (main.c) */
-const char *real_d3d9_path(void);       /* the d3d9.dll Sh3Fix hooks: System32's (main.c) */
+extern int g_altD3d9;                    /* [System] D3D9Dll in use, e.g. DXVK (main.c) */
+const char *real_d3d9_path(void);       /* the runtime the game draws with and device.c hooks: D3D9Dll or System32's (main.c) */
+const char *system_d3d9_path(void);     /* System32's d3d9.dll, whose Direct3DCreate9 act.c hooks (main.c) */
 void *pe_export(void *module, const char *name); /* a module's export, read from its export table, not GetProcAddress (main.c) */
 int monitor_matches(const char *want, const char *dev);   /* [Display] Monitor vs a device name (main.c) */
 int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize);   /* 1 = found, else primary */
@@ -179,7 +182,10 @@ void sh3fix_d3d9_ready(void);           /* hooks the runtime's IDirect3D9::Creat
 const char *act_build(void);            /* build and profile, shown at the top of sh3fix.log */
 void act_attach(void);                  /* DllMain: hook System32's Direct3DCreate9 */
 /* main.c */
-void install_game_code_hooks(void);     /* sh3.exe and Kernel.dll hooks, once, when the game window is created */
+void install_game_code_hooks(void);
+/* uifilter.c */
+void install_ui_filter(void);
+void ui_filter_report(void);     /* sh3.exe and Kernel.dll hooks, once, when the game window is created */
 /* widescreen.c */
 int ws_on(void);
 float ws_k(void);

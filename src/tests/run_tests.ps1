@@ -39,11 +39,11 @@ if ($LASTEXITCODE -ne 0) { throw "unit.exe build failed" }
 if ($LASTEXITCODE -ne 0) { throw "smoke.exe build failed" }
 & i686-w64-mingw32-clang @common @fixedBase "$PSScriptRoot\ex_smoke.c" -o "$out\ex_smoke.exe" -luser32 -lgdi32
 if ($LASTEXITCODE -ne 0) { throw "ex_smoke.exe build failed" }
-# Every profile (out\<profile>\SH3Fix.act + sh3fix.ini) and the dev build the smoke tests load
+# Every profile (out\<profile>\sh3fix.act + sh3fix.ini) and the dev build the smoke tests load
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$src\build.ps1" -LlvmMingw "$LlvmMingw" -MinHook "$mh"
-if ($LASTEXITCODE -ne 0) { throw "SH3Fix.act profile builds failed" }
+if ($LASTEXITCODE -ne 0) { throw "sh3fix.act profile builds failed" }
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$src\build.ps1" -LlvmMingw "$LlvmMingw" -MinHook "$mh" -Profile dev
-if ($LASTEXITCODE -ne 0) { throw "SH3Fix.act dev build failed" }
+if ($LASTEXITCODE -ne 0) { throw "sh3fix.act dev build failed" }
 
 $failed = 0
 # Profile settings: merged over the reference sh3fix.ini, header replaced
@@ -52,11 +52,15 @@ $profiles = @{
                        "FastTextureCompression=1", "FastLateBinding=1") }
     gwx  = @{ Must = @("for GWX", "D3D9Ex=0", "OutputWidth=0", "FastLateBinding=0") }
 }
+foreach ($f in @("README.txt", "CHECKLIST.txt")) {
+    if (-not (Test-Path "$src\out\oae\$f")) { Write-Host "FAIL profile oae: no $f in the build output"; $failed++ }
+    if (Test-Path "$src\out\gwx\$f") { Write-Host "FAIL profile gwx: OAE's $f in the build output"; $failed++ }
+}
 foreach ($p in $profiles.Keys) {
     $ini = Get-Content -Raw "$src\out\$p\sh3fix.ini"
-    if (-not (Test-Path "$src\out\$p\SH3Fix.act")) { Write-Host "FAIL profile ${p}: no SH3Fix.act"; $failed++ }
+    if (-not (Test-Path "$src\out\$p\sh3fix.act")) { Write-Host "FAIL profile ${p}: no sh3fix.act"; $failed++ }
     foreach ($must in $profiles[$p].Must) { if (-not $ini.Contains($must)) { Write-Host "FAIL profile ${p}: sh3fix.ini lacks '$must'"; $failed++ } }
-    foreach ($not in @("the reference file", "D3D9Dll", "TestExFallback")) { if ($ini.Contains($not)) { Write-Host "FAIL profile ${p}: sh3fix.ini has '$not'"; $failed++ } }
+    foreach ($not in @("the reference file", "TestExFallback")) { if ($ini.Contains($not)) { Write-Host "FAIL profile ${p}: sh3fix.ini has '$not'"; $failed++ } }
 }
 # unit tests run in an empty folder (they create and delete files in the current directory)
 $run = New-TestDirectory "unit_run"
@@ -97,18 +101,29 @@ $configs = @(
     @{ Name = "ex2";    Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Ex=2`r`n";
        Must = @("is a 9Ex device", "become dynamic default textures",
                 "D3D9Ex: created in the default pool instead of managed so far: 2 textures, 1 cube"); MustNot = @("staging hooks") },
-    # D3D9Dll (the former d3d9.dll build's other runtime): not supported by SH3Fix.act, System32's d3d9.dll is used
-    @{ Name = "nodll";  Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`nD3D9Ex=1`r`n";
-       Must = @("D3D9Dll=alt\d3d9.dll: not supported by SH3Fix.act", "is a 9Ex device") }
+    # [System] D3D9Dll: the game gets (and SH3Fix hooks) a copy of the system d3d9.dll in a subfolder, as with DXVK
+    @{ Name = "alt";    Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`nPillarbox=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`n";
+       Must = @("d3d9 runtime: $out\smoke_alt\alt\d3d9.dll", "hook system IDirect3D9::CreateDevice ($out\smoke_alt\alt\d3d9.dll): MH_OK",
+                "-> D3D9Dll object") },
+    # D3D9Dll + supersampled scaled output: the black bars go into the backbuffer and Present covers the whole window
+    @{ Name = "altss";  Args = @("scaled", 5120, 2880); Ini = "[Display]`r`nBorderless=0`r`nOutputWidth=2560`r`nOutputHeight=1440`r`nSupersample=2`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`n";
+       Must = @("window-shaped region, presented to the whole window (D3D9Dll runtime)") },
+    # D3D9Dll + Supersample=1 + black bars (800x600 window): 2x supersampling switched on automatically
+    @{ Name = "altauto"; Args = @("scaled", 3840, 2160); Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`n";
+       Must = @("2x switched on automatically", "window-shaped region, presented to the whole window (D3D9Dll runtime)") },
+    # D3D9Ex with D3D9Dll: refused, plain device
+    @{ Name = "altex";  Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`nPillarbox=0`r`n[System]`r`nD3D9Dll=alt\d3d9.dll`r`nD3D9Ex=1`r`n";
+       Must = @("D3D9Ex=1 ignored"); MustNot = @("comes from a new IDirect3D9Ex object", "is a 9Ex device") }
 )
 foreach ($c in $configs) {
     $d = New-TestDirectory "smoke_$($c.Name)"
-    Copy-Item "$src\out\dev\SH3Fix.act" $d
+    Copy-Item "$src\out\dev\sh3fix.act" $d
     Set-Content -Path "$d\sh3fix.ini" -Value $c.Ini -NoNewline -Encoding ascii
-    & "$out\smoke.exe" "$d\SH3Fix.act" @($c.Args)
+    if ($c.Name -like "alt*") { New-Item -ItemType Directory -Force "$d\alt" | Out-Null; Copy-Item "$env:windir\SysWOW64\d3d9.dll" "$d\alt\d3d9.dll" }
+    & "$out\smoke.exe" "$d\sh3fix.act" @($c.Args)
     if ($LASTEXITCODE -ne 0) { $failed++ }
     $log = Get-Content "$d\sh3fix.log" -Raw
-    foreach ($must in @("SH3Fix.act build: profile dev", "Direct3DCreate9 body: MH_OK", "act: System32 Direct3DCreate9",
+    foreach ($must in @("sh3fix.act build: profile dev", "Direct3DCreate9 body: MH_OK", "act: System32 Direct3DCreate9",
                       "device hooks: MH_OK", "hook system IDirect3D9::CreateDevice", "hooks enabled: MH_OK", "sh3fix unloading",
                       "memory at exit: private") + @($c.Must | Where-Object { $_ })) {
         if (-not $log.Contains($must)) { Write-Host "FAIL smoke $($c.Name): sh3fix.log lacks '$must'"; $failed++ }

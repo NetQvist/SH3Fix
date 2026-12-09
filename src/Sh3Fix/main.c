@@ -1,5 +1,5 @@
 // main.c - DllMain, config, log, hook helpers, crash log. See sh3fix.h for the module map and docs/sh3fix.md.
-// SH3Fix.act's DllMain runs when sh3.exe's .act loader loads it, under the loader lock: only hooks and logging here,
+// sh3fix.act's DllMain runs when sh3.exe's .act loader loads it, under the loader lock: only hooks and logging here,
 // no LoadLibrary (System32's d3d9.dll is already loaded through Kernel.dll's static import; act.c hooks it).
 #include "sh3fix.h"
 
@@ -120,17 +120,35 @@ int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize) {
     return ok || wantPrimary;
 }
 
-/* The Direct3D 9 runtime SH3Fix hooks: System32's d3d9.dll (SysWOW64 for the 32-bit game). The former [System] D3D9Dll
-   setting (another runtime such as DXVK, from the former d3d9.dll build) is not supported by SH3Fix.act: logged, ignored.
-   g_altD3d9 stays 0; device.c keeps its other-runtime paths for a later D3D9Dll in the .act. */
+/* System32's d3d9.dll (SysWOW64 for the 32-bit game): what Kernel.dll imports once SH3 Enhancer's d3d9.dll is gone.
+   act.c always hooks its Direct3DCreate9. */
+static char g_sysD3d9[MAX_PATH];
+const char *system_d3d9_path(void) {
+    if (!g_sysD3d9[0]) { GetSystemDirectoryA(g_sysD3d9, MAX_PATH); lstrcatA(g_sysD3d9, "\\d3d9.dll"); }
+    return g_sysD3d9;
+}
+
+/* [System] D3D9Dll: the Direct3D 9 runtime the game draws with, e.g. DXVK's d3d9.dll in a subfolder (`dxvk\d3d9.dll`,
+   relative to this .act's folder, or a full path). act.c hands the game that runtime's object in place of System32's;
+   device.c hooks it. Empty or unusable (missing, or System32's own): System32's d3d9.dll. */
 int g_altD3d9;
+static int g_exRefused;   /* [System] D3D9Ex=1 switched off because D3D9Dll is set */
 static void resolve_d3d9_dll(HINSTANCE self, const char *ini) {
-    char want[MAX_PATH];
-    (void)self;
+    char want[MAX_PATH], full[MAX_PATH];
     GetPrivateProfileStringA("System", "D3D9Dll", "", want, MAX_PATH, ini);
-    GetSystemDirectoryA(cfg.d3d9_dll, MAX_PATH);
-    lstrcatA(cfg.d3d9_dll, "\\d3d9.dll");
-    if (want[0]) slog("D3D9Dll=%s: not supported by SH3Fix.act, using %s", want, cfg.d3d9_dll);
+    cfg.d3d9_dll[0] = 0;
+    g_altD3d9 = 0;
+    if (want[0]) {
+        int absolute = want[1] == ':' || (want[0] == '\\' && want[1] == '\\');
+        if (absolute) lstrcpynA(full, want, MAX_PATH); else path_next_to(self, want, full);
+        if (GetFileAttributesA(full) != INVALID_FILE_ATTRIBUTES && lstrcmpiA(full, system_d3d9_path())) {
+            lstrcpyA(cfg.d3d9_dll, full); g_altD3d9 = 1;
+        }
+    }
+    if (!cfg.d3d9_dll[0]) {
+        lstrcpyA(cfg.d3d9_dll, system_d3d9_path());
+        if (want[0]) slog("D3D9Dll=%s not usable, using %s", want, cfg.d3d9_dll);
+    }
 }
 const char *real_d3d9_path(void) { return cfg.d3d9_dll; }
 
@@ -161,6 +179,8 @@ void load_config(HINSTANCE self) {
     cfg.no_dialog_warp = I("Display", "NoDialogCursorWarp", 0);
     cfg.fix_sun_probe = I("Display", "FixSunGlareProbe", 1);
     cfg.sun_count_scale = I("Display", "SunGlareCountScale", 1);
+    cfg.ui_filter = I("Display", "UiFilter", 0);
+    if (cfg.ui_filter < 0 || cfg.ui_filter > 2) cfg.ui_filter = 1;
     cfg.widescreen = I("Widescreen", "Enabled", 0);
     cfg.correct_aspect = I("Widescreen", "CorrectAspect", 1);
     cfg.widen_scene_effects = I("Widescreen", "WidenSceneEffects", 1);
@@ -176,6 +196,8 @@ void load_config(HINSTANCE self) {
     resolve_d3d9_dll(self, ini);
     cfg.d3d9ex = I("System", "D3D9Ex", 0);
     if (cfg.d3d9ex < 0 || cfg.d3d9ex > 2) cfg.d3d9ex = 1;   /* 1 = static textures + staging, 2 = dynamic textures */
+    g_exRefused = cfg.d3d9ex && g_altD3d9;   /* Windows' d3d9 only: DXVK keeps managed copies out itself (docs/d3d9ex.md) */
+    if (g_exRefused) cfg.d3d9ex = 0;
     cfg.flip_model = I("System", "FlipModel", 0) ? 1 : 0;
     cfg.frame_latency = I("System", "MaxFrameLatency", 0);
     if (cfg.frame_latency < 0 || cfg.frame_latency > 16) cfg.frame_latency = 0;
@@ -213,6 +235,7 @@ static void log_config(void) {
     slog("alwaysActive=%d backgroundAudio=%d noPowerThrottling=%d relayLowLevelHooks=%d", cfg.always_active,
          cfg.background_audio, cfg.no_power_throttling, cfg.relay_ll_hooks);
     slog("d3d9 runtime: %s", cfg.d3d9_dll);
+    if (g_exRefused) slog("D3D9Ex=1 ignored: only for Windows' own d3d9.dll, not with [System] D3D9Dll");
     if ((cfg.flip_model || cfg.frame_latency) && !cfg.d3d9ex)
         slog("FlipModel/MaxFrameLatency ignored: they need D3D9Ex=1 (a Direct3D 9Ex device)");
     else if (cfg.flip_model || cfg.frame_latency)
@@ -220,7 +243,7 @@ static void log_config(void) {
     if (cfg.d3d9ex) slog("D3D9Ex=%d: the game gets a Direct3D 9Ex device; managed buffers go to the default pool, managed textures %s",
                          cfg.d3d9ex, cfg.d3d9ex == 1 ? "become static default textures filled through staging copies" : "become dynamic default textures");
     slog("screenshot=%d sound=%d folder=%s", cfg.shot_enabled, cfg.shot_sound, cfg.shot_folder);
-    slog("skipIntro=%d anisotropicFiltering=%d", cfg.skip_intro, cfg.anisotropic_filtering);
+    slog("skipIntro=%d anisotropicFiltering=%d uiFilter=%d", cfg.skip_intro, cfg.anisotropic_filtering, cfg.ui_filter);
     slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
          cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
     slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
@@ -408,7 +431,7 @@ static void install(HINSTANCE self) {
     path_next_to(self, "sh3fix.log", path);
     g_log = fopen(path, "w");
     load_config(self);
-    slog("SH3Fix.act build: %s", act_build());
+    slog("sh3fix.act build: %s", act_build());
     log_config();
     if (!cfg.enabled) return;
 
@@ -456,6 +479,7 @@ void install_game_code_hooks(void) {
     g_kernel = (UINT_PTR)GetModuleHandleA("Kernel.dll");
     install_sun_hooks();
     install_loading_hooks();
+    install_ui_filter();
     if (cfg.widescreen && g_kernel) {
         install_widescreen_hooks();
         install_interface_hooks();
@@ -474,6 +498,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         ClipCursor(NULL);
         log_memory("at exit");
         ex_report();
+        ui_filter_report();
         slog("sh3fix unloading");
         fclose(g_log); g_log = NULL;
     }

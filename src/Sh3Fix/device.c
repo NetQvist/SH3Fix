@@ -496,7 +496,7 @@ static HRESULT WINAPI h_Reset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *p) {
 typedef HRESULT (WINAPI *CreateDevice_t)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **);
 static CreateDevice_t o_CreateDevice, o_CreateDeviceEx;
 
-/* [System] D3D9Ex. Kernel.dll gets System32's plain Direct3D object (SH3Fix.act hooks below the export, it doesn't
+/* [System] D3D9Ex. Kernel.dll gets System32's plain Direct3D object (sh3fix.act hooks below the export, it doesn't
    replace it). The game's device is known for certain here, so when its Direct3D object isn't a 9Ex one, the device
    is created from a new IDirect3D9Ex object of the same runtime instead (same adapter numbering; IDirect3DDevice9Ex is
    an IDirect3DDevice9 to the game). The device keeps its own reference to that object. */

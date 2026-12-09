@@ -1,0 +1,80 @@
+SH3Fix for OAE - what to test
+=============================
+
+Send for each session: sh3fix.log (copied before the next start), your notes, and screenshots of anything odd.
+Send reports to: [WHERE TO SEND REPORTS]
+
+Once, tell us about your PC
+---------------------------
+- Windows version (10 or 11), or Linux with Wine/Proton (which version)
+- Graphics card and driver version (NVIDIA, AMD or Intel; we have only seen NVIDIA so far, so others matter most)
+- Monitor resolution, refresh rate and Windows scaling (100 %, 125 %, 150 % ...), and how many monitors
+- Anything else in the game folder that hooks the game: ReShade, DXVK, other .act or .dll mods beyond OAE
+- That SH3 Enhancer's d3d9.dll and d3d9.ini are no longer in the game folder
+
+1. Start-up
+-----------
+- From double-clicking to the main menu: about how many seconds?
+- Did the screen go black or switch resolution? Did your other monitors flicker or rearrange?
+- While the game loads, type in another program (Notepad, a browser, Discord). Does it keep up, or freeze?
+
+2. Loading and memory (the main test)
+-------------------------------------
+- Load the heaviest mission you know (a big convoy, a busy harbour, or your usual career patrol). Note how long it
+  takes from the loading screen to the game.
+- Exit to the main menu (Esc, Exit Patrol, Yes, Return to base) and load the same mission again in the same session.
+  Then load a different one. Does any load crash or hang?
+- In sh3fix.log, the "memory after load" lines show how much of the game's 4 GB was free after each load. Send them.
+- If you have time: one session with [System] D3D9Ex=0 in sh3fix.ini, same mission, so we can compare the memory lines.
+
+3. Play for a while (15 minutes or more), then try each of these once
+---------------------------------------------------------------------
+- Alt-Tab out and back.
+- Windows key + L (lock), wait 10 seconds, unlock.
+- Start any program with "Run as administrator" so the Windows prompt (UAC) appears, then answer No.
+- If you have one: start another game or video player in exclusive fullscreen, close it, return to SH3.
+For each: does the picture come back by itself, without pressing anything? Does the game survive?
+
+4. Does everything still look right?
+------------------------------------
+- Water reflections of ships and the sky (the Reflection Fix).
+- The loading screens fill the screen and line up with the progress bar.
+- The event camera (the small view that follows torpedoes and ships) fits its frame.
+- Yes/No boxes are centred and the cursor lands on the button.
+- Periscope or UZO: after leaving it, where is the cursor? (We are looking for the cursor landing on the Fire button.)
+- Print Screen screenshot, in the menu, on the bridge, in the periscope and on the map: does each press make exactly
+  one PNG in the game folder's "Screenshots" folder, and play one short tick? Is it your monitor's size, does it show
+  the whole picture (nothing zoomed in or cut off, no black bars), and does the game hitch when you press it? Did
+  anything else also react to the key: the Snipping Tool, a copy to the clipboard (try pasting into Paint), or an
+  overlay (Steam, NVIDIA, Discord, Xbox Game Bar)? Try Win+Print Screen and Alt+Print Screen once too. Send one or two.
+- Linux players: did you get SH3Fix's PNG in "Screenshots" and the tick, or your desktop's own screenshot instead?
+- NVIDIA users: also take a screenshot with the NVIDIA overlay (Alt+F1) in the same place, and send both, so we can
+  compare them. Is the overlay's picture zoomed in?
+- Anything that flickers, is black, is cut off or is in the wrong place.
+
+Optional A: FlipModel (only after section 2 and 3 went fine)
+------------------------------------------------------------
+In sh3fix.ini set [System] FlipModel=1 (keep D3D9Ex=1). Play for a while: does the mouse feel more direct? Repeat
+section 3 (Alt-Tab, lock, UAC). Any stutter or crash?
+
+Optional B: Widescreen (ultrawide monitors only, e.g. 21:9 or 32:9)
+-------------------------------------------------------------------
+In sh3fix.ini set [Widescreen] Enabled=1. The 3D view should fill the whole screen with the interface in the middle.
+Send screenshots of: the bridge, periscope, UZO, the map, the crew screen, the station toolbar and a dialog. Is
+anything stretched, cut off, missing, or showing in the side areas that shouldn't be?
+
+Optional C: Anisotropic filtering and skipping the intro (any time)
+-------------------------------------------------------------------
+Try each on its own, so a problem points at one of them.
+- In sh3fix.ini set [Display] AnisotropicFiltering=16. Take Print Screen shots in the same places with 0 and with 16:
+  the sea towards the horizon from the bridge, the deck, a harbour quay, the map. Is 16 sharper? Does anything look
+  wrong with it: shimmering, black or wrong-coloured textures, a blurred or broken interface? Any change in frame rate?
+  Send the "anisotropic filtering" line from sh3fix.log.
+- In sh3fix.ini set [Startup] SkipIntro=1. Does the game go to the main menu without the logo and intro videos? Does it
+  start every time, and is it faster than in section 1? sh3fix.log should say "SkipIntro: patched".
+
+Optional D: DXVK (only if you already use DXVK)
+-----------------------------------------------
+Put DXVK's 32-bit d3d9.dll (x32\d3d9.dll in a DXVK release) in a new "dxvk" folder in the game folder, not directly
+in the game folder, and set [System] D3D9Dll=dxvk\d3d9.dll in sh3fix.ini. sh3fix.log should show
+"d3d9 runtime: ...\dxvk\d3d9.dll" and "-> D3D9Dll object". Repeat sections 2 and 4.
