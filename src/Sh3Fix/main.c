@@ -1,6 +1,5 @@
 // main.c - DllMain, config, log, hook helpers, crash log. See sh3fix.h for the module map and docs/sh3fix.md.
-// sh3fix.act's DllMain runs when sh3.exe's .act loader loads it, under the loader lock: only hooks and logging here,
-// no LoadLibrary (System32's d3d9.dll is already loaded through Kernel.dll's static import; act.c hooks it).
+// The proxy loads with Kernel.dll's static import. Leave runtime loading to proxy.c's Direct3DCreate9 export.
 #include "sh3fix.h"
 
 Config cfg;
@@ -24,7 +23,7 @@ void slog(const char *fmt, ...) {
     LeaveCriticalSection(&g_lock);
 }
 
-/* A module's export, read from its export table. Not GetProcAddress: OAE's Reflection Fix rewrites the .act's IAT
+/* A module's export, read from its export table. OAE's Reflection Fix can rewrite GetProcAddress import
    entries, and the system d3d9 exports used here are never forwarders (a forwarder gives NULL). */
 void *pe_export(void *module, const char *name) {
     BYTE *b = (BYTE *)module;
@@ -120,34 +119,52 @@ int pick_monitor(const char *want, RECT *r, char *dev, size_t devSize) {
     return ok || wantPrimary;
 }
 
-/* System32's d3d9.dll (SysWOW64 for the 32-bit game): what Kernel.dll imports once SH3 Enhancer's d3d9.dll is gone.
-   act.c always hooks its Direct3DCreate9. */
+/* Use Windows' d3d9.dll by absolute path so the proxy does not load itself. */
 static char g_sysD3d9[MAX_PATH];
 const char *system_d3d9_path(void) {
     if (!g_sysD3d9[0]) { GetSystemDirectoryA(g_sysD3d9, MAX_PATH); lstrcatA(g_sysD3d9, "\\d3d9.dll"); }
     return g_sysD3d9;
 }
 
-/* [System] D3D9Dll: the Direct3D 9 runtime the game draws with, e.g. DXVK's d3d9.dll in a subfolder (`dxvk\d3d9.dll`,
-   relative to this .act's folder, or a full path). act.c hands the game that runtime's object in place of System32's;
-   device.c hooks it. Empty or unusable (missing, or System32's own): System32's d3d9.dll. */
+/* [System] D3D9Dll selects an alternate runtime. ReShadeDll wraps the native Windows runtime. */
 int g_altD3d9;
-static int g_exRefused;   /* [System] D3D9Ex=1 switched off because D3D9Dll is set */
-static void resolve_d3d9_dll(HINSTANCE self, const char *ini) {
+static int g_exRefused;   /* requested D3D9Ex mode switched off with D3D9Dll */
+static void resolve_runtime_path(HINSTANCE self, const char *ini, const char *key, char resolved[MAX_PATH]) {
     char want[MAX_PATH], full[MAX_PATH];
-    GetPrivateProfileStringA("System", "D3D9Dll", "", want, MAX_PATH, ini);
-    cfg.d3d9_dll[0] = 0;
-    g_altD3d9 = 0;
-    if (want[0]) {
-        int absolute = want[1] == ':' || (want[0] == '\\' && want[1] == '\\');
-        if (absolute) lstrcpynA(full, want, MAX_PATH); else path_next_to(self, want, full);
-        if (GetFileAttributesA(full) != INVALID_FILE_ATTRIBUTES && lstrcmpiA(full, system_d3d9_path())) {
-            lstrcpyA(cfg.d3d9_dll, full); g_altD3d9 = 1;
+    resolved[0] = 0;
+    DWORD len = GetPrivateProfileStringA("System", key, "", want, MAX_PATH, ini);
+    if (!len) return;
+    if (len < MAX_PATH - 1) {
+        int absolute = (len > 2 && want[1] == ':' && (want[2] == '\\' || want[2] == '/')) ||
+                       (want[0] == '\\' && want[1] == '\\');
+        if (absolute) lstrcpyA(full, want);
+        else {
+            DWORD path_len = GetModuleFileNameA(self, full, MAX_PATH);
+            char *slash = path_len && path_len < MAX_PATH ? strrchr(full, '\\') : NULL;
+            if (!slash || (size_t)(slash + 1 - full) + len >= MAX_PATH) {
+                slog("%s=%s: path is too long or cannot be resolved", key, want);
+                return;
+            }
+            lstrcpyA(slash + 1, want);
+        }
+        DWORD attrs = GetFileAttributesA(full);
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+            lstrcmpiA(full, system_d3d9_path())) {
+            lstrcpyA(resolved, full);
+            return;
         }
     }
-    if (!cfg.d3d9_dll[0]) {
-        lstrcpyA(cfg.d3d9_dll, system_d3d9_path());
-        if (want[0]) slog("D3D9Dll=%s not usable, using %s", want, cfg.d3d9_dll);
+    slog("%s=%s not usable, using %s", key, want, system_d3d9_path());
+}
+
+static void resolve_d3d9_dll(HINSTANCE self, const char *ini) {
+    resolve_runtime_path(self, ini, "D3D9Dll", cfg.d3d9_dll);
+    resolve_runtime_path(self, ini, "ReShadeDll", cfg.reshade_dll);
+    g_altD3d9 = cfg.d3d9_dll[0] != 0;
+    if (!g_altD3d9) lstrcpyA(cfg.d3d9_dll, system_d3d9_path());
+    if (g_altD3d9 && cfg.reshade_dll[0]) {
+        slog("ReShadeDll ignored with D3D9Dll; for DXVK, install ReShade as a Vulkan layer");
+        cfg.reshade_dll[0] = 0;
     }
 }
 const char *real_d3d9_path(void) { return cfg.d3d9_dll; }
@@ -196,7 +213,7 @@ void load_config(HINSTANCE self) {
     resolve_d3d9_dll(self, ini);
     cfg.d3d9ex = I("System", "D3D9Ex", 0);
     if (cfg.d3d9ex < 0 || cfg.d3d9ex > 2) cfg.d3d9ex = 1;   /* 1 = static textures + staging, 2 = dynamic textures */
-    g_exRefused = cfg.d3d9ex && g_altD3d9;   /* Windows' d3d9 only: DXVK keeps managed copies out itself (docs/d3d9ex.md) */
+    g_exRefused = g_altD3d9 ? cfg.d3d9ex : 0;   /* DXVK handles managed resources itself */
     if (g_exRefused) cfg.d3d9ex = 0;
     cfg.flip_model = I("System", "FlipModel", 0) ? 1 : 0;
     cfg.frame_latency = I("System", "MaxFrameLatency", 0);
@@ -235,7 +252,8 @@ static void log_config(void) {
     slog("alwaysActive=%d backgroundAudio=%d noPowerThrottling=%d relayLowLevelHooks=%d", cfg.always_active,
          cfg.background_audio, cfg.no_power_throttling, cfg.relay_ll_hooks);
     slog("d3d9 runtime: %s", cfg.d3d9_dll);
-    if (g_exRefused) slog("D3D9Ex=1 ignored: only for Windows' own d3d9.dll, not with [System] D3D9Dll");
+    if (cfg.reshade_dll[0]) slog("ReShade D3D9 proxy: %s", cfg.reshade_dll);
+    if (g_exRefused) slog("D3D9Ex=%d ignored with [System] D3D9Dll", g_exRefused);
     if ((cfg.flip_model || cfg.frame_latency) && !cfg.d3d9ex)
         slog("FlipModel/MaxFrameLatency ignored: they need D3D9Ex=1 (a Direct3D 9Ex device)");
     else if (cfg.flip_model || cfg.frame_latency)
@@ -431,7 +449,7 @@ static void install(HINSTANCE self) {
     path_next_to(self, "sh3fix.log", path);
     g_log = fopen(path, "w");
     load_config(self);
-    slog("sh3fix.act build: %s", act_build());
+    slog("d3d9.dll build: %s", proxy_build());
     log_config();
     if (!cfg.enabled) return;
 
@@ -462,7 +480,6 @@ static void install(HINSTANCE self) {
     g_mainTid = GetCurrentThreadId();
     install_window_hooks();
     install_exit_trace();
-    act_attach();   /* act.c: hook System32's Direct3DCreate9 */
     /* Game-code hooks wait for the game window (window.c, h_CreateWindowExA), so every .act has loaded and patched first and
        the byte checks see their changes. */
     slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));

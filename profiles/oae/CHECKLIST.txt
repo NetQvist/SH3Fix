@@ -11,6 +11,7 @@ Once, tell us about your PC
 - Monitor resolution, refresh rate and Windows scaling (100 %, 125 %, 150 % ...), and how many monitors
 - Anything else in the game folder that hooks the game: ReShade, DXVK, other .act or .dll mods beyond OAE
 - That SH3 Enhancer's d3d9.dll and d3d9.ini are no longer in the game folder
+- Whether OAE's Reflection Fix (winmm.dll) is installed, and which version
 
 1. Start-up
 -----------

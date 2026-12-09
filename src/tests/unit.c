@@ -1436,7 +1436,7 @@ TEST(t_d3d9ex) {
     p = D3DPOOL_DEFAULT; u = D3DUSAGE_RENDERTARGET;
     CHECK_I(ex_map(1, &u, &p), 0); CHECK_I(u, D3DUSAGE_RENDERTARGET);
 
-    /* act.c: the game's Direct3DCreate9 call is Kernel.dll's (here g_kernelBuf as "Kernel.dll"): a return address into
+    /* proxy.c: the game's Direct3DCreate9 call is Kernel.dll's (here g_kernelBuf as "Kernel.dll"): a return address into
        it, right after a call, within the scanned stack slots */
     {
         BYTE *kb = g_kernelBuf; UINT_PTR lo = (UINT_PTR)kb, hi = lo + sizeof g_kernelBuf;
@@ -1445,13 +1445,13 @@ TEST(t_d3d9ex) {
         kb[0x4000] = 0xff; kb[0x4001] = 0xd0;                /* call eax: returns to +0x4002 */
         void *stk[32] = {0};
         stk[0] = (void *)t_helpers; stk[1] = (void *)0x1234; stk[2] = kb + 0x2005;   /* a shim's frames, then Kernel */
-        CHECK_I(act_kernel_call(stk, 32, lo, hi), 1);
-        CHECK_I(act_kernel_call(stk, 2, lo, hi), 0);                                 /* beyond the scan */
-        stk[2] = kb + 0x3006; CHECK_I(act_kernel_call(stk, 32, lo, hi), 1);
-        stk[2] = kb + 0x4002; CHECK_I(act_kernel_call(stk, 32, lo, hi), 1);
-        stk[2] = kb + 0x2006; CHECK_I(act_kernel_call(stk, 32, lo, hi), 0);          /* not after a call */
-        stk[2] = (void *)t_helpers; CHECK_I(act_kernel_call(stk, 32, lo, hi), 0);   /* outside Kernel */
-        CHECK_I(act_kernel_call(stk, 32, 0, 0), 1);                                  /* no Kernel.dll: everyone */
+        CHECK_I(kernel_create9_call(stk, 32, lo, hi), 1);
+        CHECK_I(kernel_create9_call(stk, 2, lo, hi), 0);                               /* beyond the scan */
+        stk[2] = kb + 0x3006; CHECK_I(kernel_create9_call(stk, 32, lo, hi), 1);
+        stk[2] = kb + 0x4002; CHECK_I(kernel_create9_call(stk, 32, lo, hi), 1);
+        stk[2] = kb + 0x2006; CHECK_I(kernel_create9_call(stk, 32, lo, hi), 0);        /* not after a call */
+        stk[2] = (void *)t_helpers; CHECK_I(kernel_create9_call(stk, 32, lo, hi), 0); /* outside Kernel */
+        CHECK_I(kernel_create9_call(stk, 32, 0, 0), 1);                               /* no Kernel.dll: everyone */
         memset(kb + 0x2000, 0, 0x2010);
     }
     cfg.d3d9ex = 1; cfg.enabled = 1; g_kernel = (UINT_PTR)g_kernelBuf;

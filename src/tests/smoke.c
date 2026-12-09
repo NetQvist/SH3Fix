@@ -1,10 +1,9 @@
-// Smoke test for the built sh3fix.act: loads System32's d3d9.dll, then the .act by its own path (next to its
-// sh3fix.ini) as sh3.exe's .act loader does, creates a "3D-Engine" window and drives a real D3D9 device from
-// System32's (hooked) Direct3DCreate9 through the hooked calls (CreateDevice, SetViewport,
+// Smoke test for the d3d9.dll proxy. Load it beside its sh3fix.ini, create a "3D-Engine" window
+// and drive a real D3D9 device from the exported Direct3DCreate9 through the hooked calls (CreateDevice, SetViewport,
 // SetTransform, StretchRect, SetRenderTarget, Clear, Present, Reset) and managed textures/buffers the way the game uses
 // them (lock, fill, draw, Reset, read back; on a 9Ex device, [System] D3D9Ex, they must come out in the default pool). Catches wiring mistakes the unit tests can't:
 // wrong vtable indices, hooks not enabled, crashes in DllMain.
-// Usage: smoke.exe <path to sh3fix.act> <plain|scaled|ws|aniso> [expected real width height]
+// Usage: smoke.exe <path to d3d9.dll> <plain|scaled|ws|aniso|stock> [expected real width height]
 //   The test folder's sh3fix.ini must set Borderless=0 (the window stays hidden).
 //   plain: real backbuffer = game size (1920x1080); scaled: the given size; ws: the primary monitor if wider than 16:9.
 // Image base 0x01000000 (see run_tests.ps1): the plugin's fixed sh3.exe addresses must not point into this exe.
@@ -35,8 +34,8 @@ static void bb_size(IDirect3DDevice9 *d, UINT *w, UINT *h) {
     *w = dd.Width; *h = dd.Height;
 }
 
-static void frame(IDirect3DDevice9 *d, UINT rw, UINT rh) {
-    D3DVIEWPORT9 v = {0, 0, 1920, 1080, 0, 1}, got = {0};
+static void frame(IDirect3DDevice9 *d, UINT gw, UINT gh, UINT rw, UINT rh, int stock) {
+    D3DVIEWPORT9 v = {0, 0, gw, gh, 0, 1}, got = {0};
     HRESULT hr = IDirect3DDevice9_SetViewport(d, &v);
     CHECK(SUCCEEDED(hr), "SetViewport 0x%lx", hr);
     IDirect3DDevice9_GetViewport(d, &got);
@@ -49,7 +48,12 @@ static void frame(IDirect3DDevice9 *d, UINT rw, UINT rh) {
     hr = IDirect3DDevice9_SetTransform(d, D3DTS_PROJECTION, &m);
     CHECK(SUCCEEDED(hr), "SetTransform 0x%lx", hr);
     IDirect3DDevice9_GetTransform(d, D3DTS_PROJECTION, &out);
-    CHECK(out._41 > 0.0439f && out._41 < 0.0441f && out._11 > 3.74f && out._11 < 3.76f, "loading-screen projection _11=%f _41=%f", out._11, out._41);
+    if (stock) {
+        CHECK(memcmp(&out, &m, sizeof m) == 0, "stock loading-screen projection changed");
+    } else {
+        CHECK(out._41 > 0.0439f && out._41 < 0.0441f && out._11 > 3.74f && out._11 < 3.76f,
+              "loading-screen projection _11=%f _41=%f", out._11, out._41);
+    }
     /* sun glare probe style copy and a render target switch */
     IDirect3DSurface9 *rt = NULL, *bb = NULL;
     hr = IDirect3DDevice9_CreateRenderTarget(d, 32, 32, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &rt, NULL);
@@ -74,7 +78,7 @@ static void frame(IDirect3DDevice9 *d, UINT rw, UINT rh) {
     IDirect3DDevice9_EndScene(d);
     hr = IDirect3DDevice9_Present(d, NULL, NULL, NULL, NULL);
     CHECK(SUCCEEDED(hr), "Present 0x%lx", hr);
-    RECT full = {0, 0, 1920, 1080};
+    RECT full = {0, 0, (LONG)gw, (LONG)gh};
     hr = IDirect3DDevice9_Present(d, &full, &full, NULL, NULL);   /* Kernel's explicit full rects */
     CHECK(SUCCEEDED(hr), "Present rects 0x%lx", hr);
 }
@@ -297,17 +301,12 @@ static void check_anisotropy(IDirect3DDevice9 *dev, int enabled) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3) { printf("usage: smoke.exe <sh3fix.act> <plain|scaled|ws|aniso> [w h]\n"); return 2; }
+    if (argc < 3) { printf("usage: smoke.exe <d3d9.dll> <plain|scaled|ws|aniso|stock> [w h]\n"); return 2; }
     const char *mode = argv[2];
-    /* As in the game: Kernel.dll's static import has loaded System32's d3d9.dll before the .act loader runs. */
-    HMODULE sys = LoadLibraryA("d3d9.dll");
-    if (!sys) { printf("FAIL: LoadLibrary d3d9.dll: %lu\n", GetLastError()); return 1; }
     HMODULE dll = LoadLibraryA(argv[1]);
     if (!dll) { printf("FAIL: LoadLibrary %s: %lu\n", argv[1], GetLastError()); return 1; }
     CHECK(GetProcAddress(dll, "SH3FixBuild") != NULL, "no SH3FixBuild export");
-    CHECK(GetProcAddress(dll, "Direct3DCreate9") == NULL, "sh3fix.act exports Direct3DCreate9");
-    /* System32's export, hooked by the .act */
-    IDirect3D9 *(WINAPI *create)(UINT) = (IDirect3D9 *(WINAPI *)(UINT))GetProcAddress(sys, "Direct3DCreate9");
+    IDirect3D9 *(WINAPI *create)(UINT) = (IDirect3D9 *(WINAPI *)(UINT))GetProcAddress(dll, "Direct3DCreate9");
     CHECK(create != NULL, "no Direct3DCreate9 in d3d9.dll");
     if (!create) return 1;
 
@@ -317,7 +316,9 @@ int main(int argc, char **argv) {
     CHECK(w != NULL, "CreateWindowExA %lu", GetLastError());
     CHECK(GetWindowLongPtrA(w, GWLP_WNDPROC) != (LONG_PTR)wndproc, "game window not subclassed");
 
-    UINT ew = 1920, eh = 1080;
+    int stock = !strcmp(mode, "stock");
+    UINT gw = stock ? 1024 : 1920, gh = stock ? 768 : 1080;
+    UINT ew = gw, eh = gh;
     if (!strcmp(mode, "scaled") && argc >= 5) { ew = (UINT)atoi(argv[3]); eh = (UINT)atoi(argv[4]); }
     if (!strcmp(mode, "ws")) {   /* the DLL made the process DPI aware, so these are physical pixels */
         POINT o = {0, 0}; MONITORINFO mi = {sizeof mi};
@@ -335,28 +336,28 @@ int main(int argc, char **argv) {
     HRESULT hr = IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, w, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dev);
     CHECK(SUCCEEDED(hr) && dev, "CreateDevice 0x%lx", hr);
     if (!dev) return 1;
-    CHECK(pp.BackBufferWidth == 1920 && pp.BackBufferHeight == 1080, "game sees %ux%u", pp.BackBufferWidth, pp.BackBufferHeight);
+    CHECK(pp.BackBufferWidth == gw && pp.BackBufferHeight == gh, "game sees %ux%u", pp.BackBufferWidth, pp.BackBufferHeight);
     CHECK(pp.Windowed == TRUE, "not windowed");
     UINT rw, rh; bb_size(dev, &rw, &rh);
     printf("real backbuffer %ux%u (expected %ux%u)\n", rw, rh, ew, eh);
     CHECK(rw == ew && rh == eh, "real backbuffer %ux%u, expected %ux%u", rw, rh, ew, eh);
     RECT cr; GetClientRect(w, &cr);   /* from the "game exe" (this exe): the game's size */
-    CHECK(cr.right == 1920 && cr.bottom == 1080, "GetClientRect from exe %ldx%ld", cr.right, cr.bottom);
+    CHECK(cr.right == (LONG)gw && cr.bottom == (LONG)gh, "GetClientRect from exe %ldx%ld", cr.right, cr.bottom);
     printf("device %s\n", is_ex(dev) ? "9Ex" : "plain");
     check_anisotropy(dev, !strcmp(mode, "aniso"));
     managed(dev, 1);
-    frame(dev, ew, eh);
+    frame(dev, gw, gh, ew, eh, stock);
     if (getenv("SMOKE_SHOW")) show_check(dev, w, rw, rh);
 
     game_pp(&pp, w);
     hr = IDirect3DDevice9_Reset(dev, &pp);
     CHECK(SUCCEEDED(hr), "Reset 0x%lx", hr);
-    CHECK(pp.BackBufferWidth == 1920 && pp.BackBufferHeight == 1080, "after Reset game sees %ux%u", pp.BackBufferWidth, pp.BackBufferHeight);
+    CHECK(pp.BackBufferWidth == gw && pp.BackBufferHeight == gh, "after Reset game sees %ux%u", pp.BackBufferWidth, pp.BackBufferHeight);
     bb_size(dev, &rw, &rh);
     CHECK(rw == ew && rh == eh, "after Reset real backbuffer %ux%u", rw, rh);
     check_anisotropy(dev, !strcmp(mode, "aniso"));
     managed(dev, 0);
-    frame(dev, ew, eh);
+    frame(dev, gw, gh, ew, eh, stock);
 
     if (g_mt) IDirect3DTexture9_Release(g_mt);
     if (g_ma) IDirect3DTexture9_Release(g_ma);
