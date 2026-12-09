@@ -46,17 +46,15 @@ Windows' Direct3D 9. Never put it directly in the game folder as d3d9.dll. D3D9E
 Install
 -------
 1. Close the game.
-2. Move SH3 Enhancer's d3d9.dll and d3d9.ini out of the game folder (keep them somewhere else if you may go back to
-   SH3 Enhancer). SH3Fix does Enhancer's job and expects it gone; with Enhancer's d3d9.dll still there both would act
-   on the game.
-   An old sh3fix.act or a SH3Fix d3d9.dll from an earlier SH3Fix is replaced or removed the same way.
-3. Copy sh3fix.act and sh3fix.ini into the game folder, next to sh3.exe. With JSGME: put the two files in a folder in
+2. Move SH3 Enhancer's d3d9.dll and d3d9.ini out of the game folder and keep them for rollback.
+   If upgrading from a plugin build, move any existing sh3fix.act out of the game folder too.
+3. Copy d3d9.dll and sh3fix.ini into the game folder, next to sh3.exe. With JSGME: put the two files in a folder in
    the MODS folder and enable it.
-4. Start the game as usual. sh3fix.log next to sh3.exe starts with "sh3fix.act build: profile oae".
+4. Start the game as usual. sh3fix.log next to sh3.exe starts with "d3d9.dll build: profile oae".
 
 Uninstall
 ---------
-Delete sh3fix.act and sh3fix.ini from the game folder (or disable the mod in JSGME), and put SH3 Enhancer's d3d9.dll
+Remove SH3Fix's d3d9.dll and sh3fix.ini from the game folder (or disable the mod in JSGME). Restore SH3 Enhancer's d3d9.dll
 and d3d9.ini back.
 
 The log
@@ -64,13 +62,22 @@ The log
 SH3Fix writes sh3fix.log next to sh3.exe. It is rewritten every time the game starts, so copy it somewhere before you
 start the game again if you want to send it. Please send it with every report: it says what SH3Fix did, how much
 memory was left after each load, where a crash happened, and, if the game closes on its own, which program part
-ended it. It also lists every other mod that uses Direct3D.
+ended it. It lists Direct3DCreate9 calls that reach SH3Fix's proxy.
+
+Reflection Fix (winmm.dll) must forward the game's Direct3DCreate9 call through SH3Fix's d3d9.dll.
+The older OAE test branch reported Proton results. The current proxy with Reflection Fix is still
+unverified in a Windows mission.
+
+For native ReShade, leave SH3Fix's d3d9.dll beside sh3.exe and set [System] ReShadeDll=reshade\d3d9.dll
+to the ReShade DirectX 9 DLL in its own folder. With DXVK, use D3D9Dll=dxvk\d3d9.dll and install
+ReShade for Vulkan against sh3.exe. The Vulkan setup was verified in OAE with DXVK 3.2.1, ReShade 6.8.0.2157,
+ultrawide and Supersample=4. Native ReShade passed the Windows smoke tests.
 
 If something goes wrong
 -----------------------
 Change one thing at a time in sh3fix.ini (open it with Notepad), start the game again, and tell us which change helped:
 1. [System] D3D9Ex=0
 2. [Loading] FastLateBinding=0, then FastTextureCompression=0, then LoadScreenMaxFps=0
-3. Remove sh3fix.act and put SH3 Enhancer's d3d9.dll and d3d9.ini back (the game is then back to normal).
+3. Remove SH3Fix's d3d9.dll and restore SH3 Enhancer's d3d9.dll and d3d9.ini.
 
 See CHECKLIST.txt for what to test.

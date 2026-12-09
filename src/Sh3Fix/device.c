@@ -1,4 +1,4 @@
-// device.c - hooks on the system d3d9 (act.c hooks its Direct3DCreate9; the first call lands here): the game's device is created
+// device.c - hooks on the runtime selected by proxy.c: the game's device is created
 // windowed at the game's backbuffer size ([Resolution] DisplayWidth/Height, 1920x1080), optionally with a bigger real
 // backbuffer (output scaling, supersampling, widescreen), and presented pillarboxed or 1:1 into the window.
 // Acts only on the game device (focus/device window == the "3D-Engine" window); the intro's DirectShow devices go
@@ -496,14 +496,14 @@ static HRESULT WINAPI h_Reset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *p) {
 typedef HRESULT (WINAPI *CreateDevice_t)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **);
 static CreateDevice_t o_CreateDevice, o_CreateDeviceEx;
 
-/* [System] D3D9Ex. Kernel.dll gets System32's plain Direct3D object (sh3fix.act hooks below the export, it doesn't
-   replace it). The game's device is known for certain here, so when its Direct3D object isn't a 9Ex one, the device
-   is created from a new IDirect3D9Ex object of the same runtime instead (same adapter numbering; IDirect3DDevice9Ex is
+/* [System] D3D9Ex. Kernel.dll gets a plain Direct3D object. When it calls CreateDevice, SH3Fix creates the game's
+   device from a new IDirect3D9Ex object of the same runtime (same adapter numbering; IDirect3DDevice9Ex is
    an IDirect3DDevice9 to the game). The device keeps its own reference to that object. */
 static const GUID k_IID_D3D9Ex = {0x02177241, 0x69fc, 0x400c, {0x8f, 0xf1, 0x93, 0xa4, 0x4d, 0xf6, 0x86, 0x1d}};
 static int g_inExFallback;   /* our own CreateDevice call on the 9Ex object: create_device passes it straight through */
+static int g_createThroughReShade;   /* keep device creation in ReShade's chain, including the plain fallback */
 static IDirect3D9 *ex_fallback_object(IDirect3D9 *d3d) {
-    if (!cfg.d3d9ex) return NULL;
+    if (!cfg.d3d9ex || g_createThroughReShade) return NULL;
     void *x = NULL;
     if (SUCCEEDED(d3d->lpVtbl->QueryInterface(d3d, &k_IID_D3D9Ex, &x)) && x) {
         ((IUnknown *)x)->lpVtbl->Release((IUnknown *)x);
@@ -625,18 +625,17 @@ void ex_hook_d3d(void *ex) {
     else slog("D3D9Ex: hook IDirect3D9Ex::CreateDevice: %s / %s", MH_StatusToString(s), MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
 }
 
-/* Once per process. Any thread may call Direct3DCreate9 (on the OAE stack an .act did, from its own thread, while the
-   game's main thread went on); the first one does the set-up, the others wait until it is done, so none of them gets
-   an object before CreateDevice is hooked. The set-up's own Direct3DCreate9 call comes back here on the same thread
-   and returns at once. The wait has a timeout, so a caller holding a lock the set-up needs can't hang the game. */
+/* Once per process. Any thread may call Direct3DCreate9. Install the hook using the object the proxy will return,
+   and give other callers time for setup to finish before they can use CreateDevice. */
 static volatile LONG g_hsDone, g_hsOwner;
-static void hook_system_d3d9_once(void);
-static void hook_system_d3d9(void) {
+void sh3fix_d3d9_ready(IDirect3D9 *d3d, const char *path, int through_reshade) {
     if (g_hsDone) return;
     LONG me = (LONG)GetCurrentThreadId();
     if (g_hsOwner == me) return;
     if (InterlockedCompareExchange(&g_hsOwner, me, 0) == 0) {
-        hook_system_d3d9_once();
+        g_createThroughReShade = through_reshade;
+        MH_STATUS s = MH_CreateHook((void *)d3d->lpVtbl->CreateDevice, (void *)h_CreateDevice, (void **)&o_CreateDevice);
+        slog("hook IDirect3D9::CreateDevice (%s): %s / %s", path, MH_StatusToString(s), MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
         InterlockedExchange(&g_hsDone, 1);
         return;
     }
@@ -644,17 +643,3 @@ static void hook_system_d3d9(void) {
     if (!g_hsDone) slog("Direct3DCreate9 on thread %lu: waited 5 s for the d3d9 hook set-up on thread %ld, going on without it",
                         GetCurrentThreadId(), g_hsOwner);
 }
-static void hook_system_d3d9_once(void) {
-    const char *path = real_d3d9_path();
-    HMODULE sys = GetModuleHandleA(path);
-    if (!sys) sys = LoadLibraryA(path);    /* not in DllMain: called from act.c's Direct3DCreate9 hook */
-    IDirect3D9 *(WINAPI *create)(UINT) = sys ? (IDirect3D9 *(WINAPI *)(UINT))pe_export(sys, "Direct3DCreate9") : NULL;
-    IDirect3D9 *tmp = create ? create(D3D_SDK_VERSION) : NULL;
-    if (!tmp) { slog("system d3d9 not available (%s)", path); return; }
-    void **vt = *(void ***)tmp;
-    MH_STATUS s = MH_CreateHook(vt[16], (void *)h_CreateDevice, (void **)&o_CreateDevice);
-    slog("hook system IDirect3D9::CreateDevice (%s): %s / %s", path, MH_StatusToString(s), MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
-    IDirect3D9_Release(tmp);
-}
-
-void sh3fix_d3d9_ready(void) { if (cfg.enabled) hook_system_d3d9(); }   /* called by act.c's Direct3DCreate9 hook */
