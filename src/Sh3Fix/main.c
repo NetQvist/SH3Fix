@@ -457,8 +457,6 @@ static void install(HINSTANCE self) {
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
     g_exeLo = (UINT_PTR)exe; g_exeHi = g_exeLo + nt->OptionalHeader.SizeOfImage;
 
-    install_skip_intro((void *)SH3_PLAY_INTRO_CALL);
-
     if (cfg.dpi_aware) {
         /* Must happen before any window exists; we're loaded before the game window is created. */
         BOOL (WINAPI *ctx)(HANDLE) = (BOOL (WINAPI *)(HANDLE))GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext");
@@ -490,6 +488,9 @@ static void install(HINSTANCE self) {
 void install_game_code_hooks(void) {
     static int done;
     if (done++) return;
+    /* Here, not in install(): the stock Steam sh3.exe is packed on disk and only unpacked once the game runs, so its
+       code is not readable at DllMain time (OAE/GWX are stored unpacked). */
+    install_skip_intro((void *)SH3_PLAY_INTRO_CALL);
     install_focus_hooks();
     install_game_size_hooks();
     install_dialog_cursor_fix();
