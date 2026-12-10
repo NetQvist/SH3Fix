@@ -5,11 +5,21 @@
 /* sh3.exe!SH3_READ_INPUT: per-frame keyboard/mouse read (GetAsyncKeyState, GetCursorPos, mouselook SetCursorPos),
    thiscall with one stack argument (ret 4), return value unused by its only caller 0x00401d9e. The game calls it
    only while its active flag is set; with AlwaysActive that flag stays set, so skip it while the window really
-   isn't in front (those APIs read and move the global keyboard/mouse). */
+   isn't in front (those APIs read and move the global keyboard/mouse). Ask Windows every frame rather than trust
+   g_active: that is sampled once at window creation and then only updated by WM_ACTIVATEAPP, so if the window
+   comes up without focus (the taskbar keeps it while the game loads) and later gets it without that message,
+   input stays dead until the next switch out and back. */
 static void (__thiscall *o_ReadInput)(void *, DWORD);
 static void __fastcall h_ReadInput(void *self, void *edx, DWORD arg) {
+    static int last = -1;
+    int front = GetForegroundWindow() == g_hwnd;
     (void)edx;
-    if (!g_active) return;
+    if (front != last) {
+        slog("AlwaysActive: input read %s (game window %sin front, WM_ACTIVATEAPP state %d)",
+             front ? "on" : "off", front ? "" : "not ", g_active);
+        last = front;
+    }
+    if (!front) return;
     o_ReadInput(self, arg);
 }
 
