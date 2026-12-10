@@ -62,16 +62,22 @@ static void __fastcall h_EventCamArea(void *self, void *edx) {
 
 void install_game_size_hooks(void) {
     int w = cfg.game_w, h = cfg.game_h;
-    if (w < 0 || h < 0) { slog("game size fix off"); return; }
-    if (w == 0 || h == 0) { w = cfg.disp_w; h = cfg.disp_h; }   /* auto: the backbuffer size */
-    if (w <= 0 || h <= 0) { slog("game size: no backbuffer size set, game keeps 1024x768"); return; }
+    int sized = 1;
+    if (w < 0 || h < 0) { slog("game size fix off"); sized = 0; }
+    else {
+        if (w == 0 || h == 0) { w = cfg.disp_w; h = cfg.disp_h; }   /* auto: the backbuffer size */
+        if (w <= 0 || h <= 0) { slog("game size: no backbuffer size set, game keeps 1024x768"); sized = 0; }
+    }
     HMODULE fm = GetModuleHandleA("FileManager.dll");
     void *cid = fm ? (void *)GetProcAddress(fm, "?CreateIniData@CIniFile@@QAE_NPBD@Z") : NULL;
-    if (!cid) { slog("game size: FileManager.dll CIniFile::CreateIniData not found, left alone"); return; }
-    /* push ebx/ebp/esi/edi; xor ebx,ebx; push ebx; push 0x0051dce8 */
+    if (sized && !cid) { slog("game size: FileManager.dll CIniFile::CreateIniData not found, left alone"); sized = 0; }
+    /* The game object init is hooked even without a game size: h_GameInit records g_game (slide-outs, message box,
+       dialog cursor need it) and passes the size through unchanged while g_gameW is 0.
+       push ebx/ebp/esi/edi; xor ebx,ebx; push ebx; push 0x0051dce8 */
     if (!hook_checked("game size: game object init sh3.exe!0x00408d50", (void *)SH3_GAME_INIT,
                       "\x53\x55\x56\x57\x33\xdb\x53\x68\xe8\xdc\x51\x00", 12, 0, NULL, 0, (void *)h_GameInit, &o_GameInit))
         return;
+    if (!sized) return;
     g_gameW = w; g_gameH = h;
     slog("game size %dx%d: menu layout hook %s", w, h, MH_StatusToString(MH_CreateHook(cid, (void *)h_CreateIniData, (void **)&o_CreateIniData)));
     if (cfg.fix_event_camera && (w != 1024 || h != 768))
