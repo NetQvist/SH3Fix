@@ -979,10 +979,14 @@ static void __fastcall rec_ReadInput(void *self, void *edx, DWORD a) { (void)sel
 static LRESULT CALLBACK test_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcA(h, m, w, l); }
 TEST(t_focus) {
     SET_ORIG(o_ReadInput, rec_ReadInput);
-    g_active = 1;
+    /* the input read follows the real foreground window, not g_active: a window created without focus that gets it
+       without WM_ACTIVATEAPP (g_active stale at 0) still reads input */
+    HWND fg = GetForegroundWindow();
+    g_hwnd = fg; g_active = 0;
     h_ReadInput(NULL, NULL, 7);
     CHECK_I(rRI.calls, 1); CHECK_I(rRI.arg, 7);
-    g_active = 0;
+    /* not in front: skipped, even with g_active stale at 1 */
+    g_hwnd = fg == g_testWnd ? GetDesktopWindow() : g_testWnd; g_active = 1;
     h_ReadInput(NULL, NULL, 7);
     CHECK_I(rRI.calls, 1);
     /* wndproc: AlwaysActive swallows the deactivation */
