@@ -340,6 +340,7 @@ static HRESULT WINAPI h_Present(IDirect3DDevice9 *dev, const RECT *src, const RE
 }
 static HRESULT present_game(IDirect3DDevice9 *dev, const RECT *src, const RECT *dst, HWND w, const RGNDATA *rg) {
     RECT d;
+    poll_clip();   /* before the load-screen skip: the window can get focus while loading */
     if (loading_skip_present()) return D3D_OK;
     msgpage_centre();
     slideouts_to_edge();

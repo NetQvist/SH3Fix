@@ -38,6 +38,7 @@ static void reset_state(void) {
     memset(&cfg, 0, sizeof cfg);
     cfg.enabled = 1; cfg.pillarbox = 1; cfg.correct_aspect = 1; cfg.supersample = 1;
     g_hwnd = NULL; g_active = 1;
+    g_clipOn = 0; SetRectEmpty(&g_clipRect); g_clipFg = GetForegroundWindow; g_clipSet = ClipCursor;
     g_exeLo = g_testLo; g_exeHi = g_testHi;
     g_bbW = 1920; g_bbH = 1080; g_realW = 0; g_realH = 0;
     g_kernel = (UINT_PTR)g_kernelBuf; kernel_wh(1920, 1080);
@@ -997,6 +998,109 @@ TEST(t_focus) {
     CHECK_I(g_active, 1);
 }
 
+/* Cursor clip follows the real foreground window (fake GetForegroundWindow / ClipCursor, nothing global is clipped). */
+static HWND g_fakeFg;
+static struct { int calls, nulls; RECT last; } rCC;
+static HWND WINAPI fake_fg(void) { return g_fakeFg; }
+static BOOL WINAPI rec_ClipCursor(const RECT *r) { rCC.calls++; if (r) rCC.last = *r; else rCC.nulls++; return TRUE; }
+static void clip_setup(void) {
+    memset(&rCC, 0, sizeof rCC);
+    g_clipFg = fake_fg; g_clipSet = rec_ClipCursor;
+    g_hwnd = g_testWnd; g_origWndProc = test_wndproc; cfg.clip_cursor = 1;
+}
+TEST(t_clip_follows_foreground) {
+    RECT want;
+    clip_setup();
+    HWND other = GetDesktopWindow();          /* stands in for the taskbar, another program or a game popup */
+    CHECK(clip_rect(&want));
+    /* window created while the taskbar has focus: g_active 0, no clip, and nothing released that isn't ours */
+    g_active = 0; g_fakeFg = other;
+    poll_clip(); apply_clip();
+    CHECK_I(rCC.calls, 0);
+    /* the game comes to the front without WM_ACTIVATEAPP: the next frame clips, once */
+    g_fakeFg = g_testWnd;
+    poll_clip();
+    CHECK_I(rCC.calls, 1); CHECK_I(rCC.nulls, 0); CHECK(EqualRect(&rCC.last, &want));
+    poll_clip(); poll_clip();
+    CHECK_I(rCC.calls, 1);                     /* edge-triggered: not every frame */
+    CHECK_I(g_active, 0);                      /* the message state is left as it was */
+    /* a game-owned popup in front (same thread: no WM_ACTIVATEAPP): released, once */
+    g_fakeFg = other;
+    poll_clip(); poll_clip();
+    CHECK_I(rCC.calls, 2); CHECK_I(rCC.nulls, 1);
+    /* popup closed: clipped again */
+    g_fakeFg = g_testWnd;
+    poll_clip();
+    CHECK_I(rCC.calls, 3); CHECK(EqualRect(&rCC.last, &want));
+}
+TEST(t_clip_events) {
+    RECT want;
+    clip_setup();
+    g_fakeFg = g_testWnd;
+    /* WM_ACTIVATEAPP 1 clips even if GetForegroundWindow doesn't show it yet */
+    g_fakeFg = GetDesktopWindow();
+    fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 1, 0);
+    CHECK_I(rCC.calls, 1); CHECK_I(rCC.nulls, 0);
+    /* ...and the next frame corrects it if the window really isn't in front */
+    poll_clip();
+    CHECK_I(rCC.calls, 2); CHECK_I(rCC.nulls, 1);
+    g_fakeFg = g_testWnd;
+    poll_clip();
+    CHECK_I(rCC.calls, 3);
+    /* WM_MOVE / WM_SIZE in front: reapplied (forced) */
+    fix_wndproc(g_testWnd, WM_MOVE, 0, 0);
+    fix_wndproc(g_testWnd, WM_SIZE, 0, 0);
+    CHECK_I(rCC.calls, 5); CHECK_I(rCC.nulls, 1);
+    /* the picture changes (device reset to another backbuffer size): the next frame clips to the new rect */
+    g_bbW = 1000; g_bbH = 1000;
+    CHECK(clip_rect(&want));
+    poll_clip();
+    CHECK_I(rCC.calls, 6); CHECK(EqualRect(&rCC.last, &want));
+    /* WM_ACTIVATEAPP 0 releases even if GetForegroundWindow still names the game; AlwaysActive swallows it */
+    cfg.always_active = 1;
+    CHECK_I(fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 0, 0), 0);
+    CHECK_I(rCC.calls, 7); CHECK_I(rCC.nulls, 2);
+    /* in the background: moves, sizes and repeated deactivations don't touch another program's clip */
+    g_fakeFg = GetDesktopWindow();
+    fix_wndproc(g_testWnd, WM_MOVE, 0, 0);
+    fix_wndproc(g_testWnd, WM_SIZE, 0, 0);
+    fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 0, 0);
+    poll_clip();
+    CHECK_I(rCC.calls, 7);
+    /* AlwaysActive off: same clip handling, the deactivation goes on to the game */
+    cfg.always_active = 0;
+    g_fakeFg = g_testWnd;
+    fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 1, 0);
+    CHECK_I(rCC.calls, 8); CHECK_I(g_active, 1);
+    g_fakeFg = GetDesktopWindow();
+    fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 0, 0);
+    CHECK_I(rCC.calls, 9); CHECK_I(rCC.nulls, 3); CHECK_I(g_active, 0);
+}
+TEST(t_clip_off) {
+    clip_setup();
+    /* [Display] ClipCursor=0: never called, whatever happens */
+    cfg.clip_cursor = 0;
+    g_fakeFg = g_testWnd;
+    poll_clip(); apply_clip();
+    fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 1, 0);
+    fix_wndproc(g_testWnd, WM_ACTIVATEAPP, 0, 0);
+    CHECK_I(rCC.calls, 0);
+    /* no game window yet, or no backbuffer size yet: nothing to clip to */
+    cfg.clip_cursor = 1;
+    g_hwnd = NULL; poll_clip();
+    g_hwnd = g_testWnd; g_bbW = 0; poll_clip();
+    CHECK_I(rCC.calls, 0);
+    /* minimized while still the foreground window: released (a hidden window created minimized, never shown) */
+    g_bbW = 1920; poll_clip();
+    CHECK_I(rCC.calls, 1);
+    HWND mini = CreateWindowExA(0, "STATIC", "", WS_POPUP | WS_MINIMIZE, 0, 0, 2000, 1000, NULL, NULL, NULL, NULL);
+    CHECK(mini && IsIconic(mini));
+    g_hwnd = g_fakeFg = mini;
+    poll_clip(); apply_clip();
+    CHECK_I(rCC.calls, 2); CHECK_I(rCC.nulls, 1);
+    if (mini) DestroyWindow(mini);
+}
+
 TEST(t_ll_hook_relay) {
     SET_ORIG(o_SetWindowsHookExA, SetWindowsHookExA);
     cfg.relay_ll_hooks = 1;
@@ -1647,6 +1751,9 @@ int main(int argc, char **argv) {
     RUN(t_dxt_convert_and_box);
     RUN(t_dxt_hooks);
     RUN(t_focus);
+    RUN(t_clip_follows_foreground);
+    RUN(t_clip_events);
+    RUN(t_clip_off);
     RUN(t_ll_hook_relay);
     RUN(t_ll_hook_loader_lock);
     RUN(t_ll_hook_wide);

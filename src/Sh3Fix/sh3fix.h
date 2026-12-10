@@ -148,7 +148,7 @@ int patch_checked(const char *what, void *addr, const void *expect, const void *
 extern HWND g_hwnd;                   /* game window ("3D-Engine") */
 extern RECT g_mon;                    /* the game's monitor ([Display] Monitor, default primary) */
 extern UINT_PTR g_exeLo, g_exeHi;     /* sh3.exe image range */
-extern int g_active;                  /* the game window is in front */
+extern int g_active;                  /* last WM_ACTIVATEAPP state (may be stale: ask GetForegroundWindow for "in front") */
 extern UINT_PTR g_kernel;             /* Kernel.dll base */
 extern IDirect3DDevice9 *g_dev;       /* the game's device */
 extern volatile LONG g_bbW, g_bbH;    /* game backbuffer size once the device exists */
@@ -166,7 +166,8 @@ extern IDirect3DSurface9 *g_bbSurf;   /* real backbuffer surface (pointer only, 
 /* window.c */
 int from_exe(void *ra);
 int dest_rect(RECT *d);
-void apply_clip(void);
+void apply_clip(void);                  /* after a window/device change: reapply or release the cursor clip */
+void poll_clip(void);                   /* per frame: follow foreground changes without WM_ACTIVATEAPP */
 void install_window_hooks(void);
 /* trace.c: exit trace (who ends the game) */
 extern DWORD g_mainTid;                 /* sh3.exe's main thread (the one that loaded SH3Fix) */

@@ -32,18 +32,52 @@ int dest_rect(RECT *d) {
     return 1;
 }
 
-void apply_clip(void) {
+/* Cursor clip ([Display] ClipCursor). It follows the real foreground window, not g_active: g_active is sampled at
+   window creation and then only updated by WM_ACTIVATEAPP, which may never come when the window gets focus during
+   loading, and doesn't come at all for switches to and from the game's own popups (same thread). The clip is held
+   only while the game window itself is in front and not minimized; a popup of the game's in front releases it,
+   like the input read (focus.c).
+   Edge-triggered: ClipCursor is called when the state or the wanted rect changes, or when forced by a window event
+   (activation, size, move, device reset), never every frame. A clip that another program set while the game is
+   in the background is never touched (ClipCursor(NULL) only releases a clip that SH3Fix set). */
+static int g_clipOn;                  /* SH3Fix holds a clip */
+static RECT g_clipRect;               /* ...this one */
+/* seams for the unit tests */
+static HWND (WINAPI *g_clipFg)(void) = GetForegroundWindow;
+static BOOL (WINAPI *g_clipSet)(const RECT *) = ClipCursor;
+
+/* The screen rect to clip to: the whole window with widescreen (the 3D view spans it), else the picture. */
+static int clip_rect(RECT *r) {
     RECT d;
-    if (!cfg.clip_cursor || !g_hwnd) return;
-    if (g_active && g_realW > 0 && cfg.widescreen) {          /* widescreen: the 3D view spans the whole window */
-        RECT r; GetWindowRect(g_hwnd, &r); ClipCursor(&r);
-    } else if (g_active && dest_rect(&d)) {
-        POINT a = {d.left, d.top}, b = {d.right, d.bottom};
-        ClientToScreen(g_hwnd, &a); ClientToScreen(g_hwnd, &b);   /* our hook only remaps calls from sh3.exe */
-        RECT r = {a.x, a.y, b.x, b.y};
-        ClipCursor(&r);
-    } else ClipCursor(NULL);
+    if (g_realW > 0 && cfg.widescreen) return GetWindowRect(g_hwnd, r) && r->right > r->left && r->bottom > r->top;
+    if (!dest_rect(&d)) return 0;
+    POINT a = {d.left, d.top}, b = {d.right, d.bottom};
+    ClientToScreen(g_hwnd, &a); ClientToScreen(g_hwnd, &b);   /* our hook only remaps calls from sh3.exe */
+    SetRect(r, a.x, a.y, b.x, b.y);
+    return 1;
 }
+
+/* front: 1 / 0 as told by WM_ACTIVATEAPP, -1 = ask Windows. force: call ClipCursor even if nothing changed. */
+static void clip_update(int front, int force) {
+    RECT want;
+    if (!cfg.clip_cursor || !g_hwnd) return;
+    if (front < 0) front = g_clipFg() == g_hwnd;
+    if (front && !IsIconic(g_hwnd) && clip_rect(&want)) {
+        if (g_clipOn && !force && EqualRect(&want, &g_clipRect)) return;
+        if (!g_clipOn) slog("ClipCursor: on (%ld,%ld %ldx%ld)", want.left, want.top, want.right - want.left, want.bottom - want.top);
+        g_clipSet(&want);
+        g_clipRect = want; g_clipOn = 1;
+    } else if (g_clipOn) {
+        slog("ClipCursor: off (game window not in front)");
+        g_clipSet(NULL);
+        g_clipOn = 0;
+    }
+}
+
+/* After a window or device change: reapply the clip (or release it) for the current foreground window. */
+void apply_clip(void) { clip_update(-1, 1); }
+/* Once per presented frame: catches focus changes that came without WM_ACTIVATEAPP, and rect changes. */
+void poll_clip(void) { clip_update(-1, 0); }
 
 static LONG (WINAPI *o_ChangeDisplaySettingsA)(DEVMODEA *, DWORD);
 static LONG WINAPI h_ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags) {
@@ -71,7 +105,7 @@ static LRESULT CALLBACK fix_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ACTIVATEAPP:
         g_active = (int)w;
         slog("WM_ACTIVATEAPP %d%s", (int)w, !w && cfg.always_active ? " (not passed to the game: AlwaysActive)" : "");
-        apply_clip();
+        clip_update(w ? 1 : 0, 1);   /* trust the message now; poll_clip corrects it at the next frame if needed */
         /* AlwaysActive: the game never hears that it lost focus, so its active flag (sh3.exe!0x00543c1a) stays 1:
            no Sleep(15) per frame, no skipped presents. Its input read is gated on real focus instead (focus.c). */
         if (!w && cfg.always_active) return 0;
