@@ -50,6 +50,21 @@ static int damage_texture(BYTE *tex) {
    spanning the whole game width on a widened camera is stretched to the visible width when its texture is at most
    512 px wide (plain fills, filters); 1920-wide pictures (menu backgrounds, periscope/UZO masks) keep their size. */
 typedef struct { float f[13]; } F13;
+/* Two parked zero-size crew progress bars can draw into the ultrawide margin. */
+static void (__thiscall *o_CrewBarDraw)(void *, void *);
+static void __fastcall h_CrewBarDraw(void *self, void *edx, void *camera) {
+    (void)edx;
+    unsigned id = FIELD(self, 0x0c, unsigned);
+    if (cfg.hide_damage_sprites && wide_cam_k(camera) > 1.0f &&
+        (id == 0x670000cfu || id == 0x670000d0u) &&
+        FIELD(self, 0x78, float) == -100.0f && FIELD(self, 0x7c, float) == 668.0f &&
+        FIELD(self, 0x84, float) == 0.0f && FIELD(self, 0x88, float) == 0.0f) {
+        static int logged;
+        if (logged++ < 2) slog("widescreen: parked crew progress bar hidden: %08x", id);
+        return;
+    }
+    o_CrewBarDraw(self, camera);
+}
 static void (__thiscall *o_DrawBitmap)(void *, F13);
 static void __fastcall h_DrawBitmap(void *self, void *edx, F13 a) {
     (void)edx;
@@ -151,6 +166,10 @@ static void (__thiscall *o_EndLines)(void *);
 static void __fastcall h_EndLines(void *self, void *edx) { (void)edx; ui_enter(); o_EndLines(self); ui_leave(); }
 
 void install_interface_hooks(void) {
+    if (cfg.hide_damage_sprites)
+        hook_checked("widescreen: parked crew bars sh3.exe!0x0044a2b0", (void *)0x0044a2b0,
+                     "\x81\xec\x38\x01\x00\x00\x56\x8b\xf1", 9, 0x688, "\xc2\x04\x00", 3,
+                     (void *)h_CrewBarDraw, &o_CrewBarDraw);
     static const struct { const char *sym; void *det; void *orig; } T[] = {
         {"?DrawBitmap@sCamera@@QAEXMMMMMMMMMMMMM@Z", (void *)h_DrawBitmap, &o_DrawBitmap},
         {"?DrawPrimitive@sCamera@@QAEXPAPAUsPoint@@_N@Z", (void *)h_DrawPrimitive2D, &o_DrawPrimitive2D},
