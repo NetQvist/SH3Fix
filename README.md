@@ -113,7 +113,7 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `ClipInterface` | 0 | Cut interface drawing at the 16:9 edges (hides stray sprites, but also the clock and stopwatch) |
 | `WidenOverlays` | 1 | Stretch full-screen dimming/tint/filter layers across the whole width (full-screen pictures are left alone) |
 | `SlideOutsToEdge` | 1 | Move panels that slide out from the left edge to the real screen edge |
-| `HideDamageSprites` | 1 | Hide the crew/damage screen's compartment pictures drawn outside the 16:9 area |
+| `ParkedToEdge` | 1 | Move items parked just outside the 16:9 area and dragged in (stopwatch in OAE and GWX, GWX's clock and chart tabs) to the real screen edge on that side (needs `SlideOutsToEdge`) || `HideDamageSprites` | 1 | Hide the crew/damage screen's compartment pictures drawn outside the 16:9 area |
 | `FixSunHalo` | 1 | Align the sun halo and its marker with the sun |
 
 ### `[System]` — input and background behaviour

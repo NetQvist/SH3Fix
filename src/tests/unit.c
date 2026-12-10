@@ -1237,12 +1237,16 @@ static const char *MENU_INI =
     "[G1 I2]\r\nName=bg\r\nItemID=0x10000002\r\nParentID=0x10000000\r\nPos=-20,142,296,142\r\n"
     "[G2]\r\nName=Group shortcuts\r\nItemID=0x3F020000\r\nHorizSlide=-54\r\n"
     "[G3]\r\nName=Right panel\r\nItemID=0x3F030000\r\nHorizSlide=30\r\n"
-    "[G4]\r\nName=FBAC levels slideout\r\nItemID=0x3F420000\r\nHorizSlide=-512\r\n";
-static BYTE g_items[2][0x100];
+    "[G4]\r\nName=FBAC levels slideout\r\nItemID=0x3F420000\r\nHorizSlide=-512\r\n"
+    "[G5]\r\nName=Slide Chronometer\r\nItemID=0x3FF00000\r\nParentID=0x3F000000\r\nPos=1893,501,284,384\r\n"
+    "[G6]\r\nName=Clock Face\r\nItemID=0x3FE00000\r\nParentID=0x3F000000\r\nPos=-300,1160,323,275\r\n"
+    "[G7]\r\nName=Group messages\r\nItemID=0x3F040000\r\nParentID=0x3F000000\r\nPos=394,130,811,130\r\n"
+    "[G8]\r\nName=Charts\r\nItemID=0x3F002000\r\nParentID=0x3F040000\r\nPos=1466,140,61,141\r\n";
+static BYTE g_items[5][0x100];
 static unsigned g_findCalls;
 static void *__fastcall fake_FindItem(void *self, void *edx, unsigned id, void *b, int quiet) {
     (void)self; (void)edx; (void)b; (void)quiet; g_findCalls++;
-    return id == 0x3F020000 ? g_items[0] : id == 0x3F420000 ? g_items[1] : NULL;
+    return id == 0x3F020000 ? g_items[0] : id == 0x3F420000 ? g_items[1] : id == 0x3FF00000 ? g_items[2] : id == 0x3FE00000 ? g_items[3] : id == 0x3F002000 ? g_items[4] : NULL;
 }
 static void *fakeGameVt[0x20];
 static void *fakeGame[2] = {fakeGameVt, 0};
@@ -1257,18 +1261,23 @@ TEST(t_menu_files) {
     CHECK_F(r[0], -20); CHECK_F(r[1], 132);      /* GWX-KC defaults */
     /* slide-outs: groups with a negative HorizSlide move left by the side width */
     lstrcpyA(g_menuPath, "menu_test.ini");
-    ws_setup(); cfg.slideouts_to_edge = 1;
-    fakeGameVt[0x54 / 4] = (void *)fake_FindItem; g_game = fakeGame;
-    *(float *)(g_items[0] + 0x78) = 0; *(float *)(g_items[1] + 0x78) = 10;
+    ws_setup(); cfg.slideouts_to_edge = 1; cfg.parked_to_edge = 1;    fakeGameVt[0x54 / 4] = (void *)fake_FindItem; g_game = fakeGame;
+    *(float *)(g_items[0] + 0x78) = 0; *(float *)(g_items[1] + 0x78) = 10; *(float *)(g_items[2] + 0x78) = 1893; *(float *)(g_items[3] + 0x78) = -300; *(float *)(g_items[4] + 0x78) = 1466;
     slideouts_to_edge();
-    CHECK_I(g_findCalls, 0);                     /* only with sh3.exe at 0x00400000 */
+    CHECK_I(g_findCalls, 0);                    /* only with sh3.exe at 0x00400000 */
     g_exeLo = 0x400000;
     slideouts_to_edge();
     float extra = (3440.0f / 1440.0f * 1080.0f - 1920.0f) * 0.5f;
     CHECK_F(*(float *)(g_items[0] + 0x78), -extra);
     CHECK_F(*(float *)(g_items[1] + 0x78), 10 - extra);
+    CHECK_F(*(float *)(g_items[2] + 0x78), 1893 + extra);   /* the stopwatch parked past the right edge moves right */
+    CHECK_F(*(float *)(g_items[3] + 0x78), -300 - extra);   /* the clock parked past the left edge moves left */
+    CHECK_F(*(float *)(g_items[4] + 0x78), 1466 + extra);   /* GWX chart tabs: 1466 in a parent at 394 = 1860, at the right edge */
     slideouts_to_edge();                         /* once per item */
     CHECK_F(*(float *)(g_items[0] + 0x78), -extra);
+    CHECK_F(*(float *)(g_items[2] + 0x78), 1893 + extra);
+    CHECK_F(*(float *)(g_items[3] + 0x78), -300 - extra);
+    CHECK_F(*(float *)(g_items[4] + 0x78), 1466 + extra);
     remove("menu_test.ini");
 }
 
@@ -1369,7 +1378,7 @@ TEST(t_config_defaults) {
     CHECK_I(cfg.fix_sun_probe, 1); CHECK_I(cfg.fix_sun_halo, 1); CHECK_I(cfg.sun_count_scale, 1);
     CHECK_I(cfg.out_w, 0); CHECK_I(cfg.out_h, 0); CHECK_I(cfg.supersample, 1);
     CHECK_I(cfg.anisotropic_filtering, 0);
-    CHECK_I(cfg.clip_interface, 0); CHECK_I(cfg.widen_overlays, 1); CHECK_I(cfg.slideouts_to_edge, 1); CHECK_I(cfg.hide_damage_sprites, 1);
+    CHECK_I(cfg.clip_interface, 0); CHECK_I(cfg.widen_overlays, 1); CHECK_I(cfg.slideouts_to_edge, 1); CHECK_I(cfg.parked_to_edge, 1); CHECK_I(cfg.hide_damage_sprites, 1);
     CHECK_I(cfg.disp_w, 1920); CHECK_I(cfg.disp_h, 1080);
     CHECK_I(cfg.game_w, 0); CHECK_I(cfg.game_h, 0); CHECK_I(cfg.fix_event_camera, 1); CHECK_I(cfg.fix_dialog_cursor, 1); CHECK_I(cfg.no_dialog_warp, 0);
     CHECK_I(cfg.ls_enabled, 1); CHECK_I(cfg.ls_maxscale, 1);

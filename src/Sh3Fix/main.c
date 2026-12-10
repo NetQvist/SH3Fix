@@ -204,7 +204,7 @@ void load_config(HINSTANCE self) {
     cfg.clip_interface = I("Widescreen", "ClipInterface", 0);
     cfg.widen_overlays = I("Widescreen", "WidenOverlays", 1);
     cfg.slideouts_to_edge = I("Widescreen", "SlideOutsToEdge", 1);
-    cfg.hide_damage_sprites = I("Widescreen", "HideDamageSprites", 1);
+    cfg.parked_to_edge = I("Widescreen", "ParkedToEdge", 1);    cfg.hide_damage_sprites = I("Widescreen", "HideDamageSprites", 1);
     cfg.fix_sun_halo = I("Widescreen", "FixSunHalo", 1);
     cfg.relay_ll_hooks = I("System", "RelayLowLevelHooks", 1);
     cfg.always_active = I("System", "AlwaysActive", 1);
