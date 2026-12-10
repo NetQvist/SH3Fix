@@ -38,7 +38,7 @@ typedef struct {
     int ui_filter;                            /* UiFilter: 0 = game's, 1 = linear UI textures when scaled, 2 = always (uifilter.c) */
     float sun_halo_strength;                  /* SunHaloStrength: halo brightness multiplier, 1 = the game's */
     /* [Widescreen] */
-    int widescreen, correct_aspect, widen_scene_effects, clip_interface, widen_overlays, slideouts_to_edge;
+    int widescreen, correct_aspect, widen_scene_effects, clip_interface, widen_overlays, slideouts_to_edge, parked_to_edge;
     int hide_damage_sprites, fix_sun_halo;
     /* [System] */
     int relay_ll_hooks, always_active, background_audio, no_power_throttling;

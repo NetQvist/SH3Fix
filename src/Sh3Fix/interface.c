@@ -180,21 +180,39 @@ void install_interface_hooks(void) {
    quiet), ret 0xc; quiet=0 shows an error box for a missing id). Called from Present until every group is moved. */
 typedef void *(__thiscall *FindItem_t)(void *, unsigned, void *, int);
 void slideouts_to_edge(void) {
-    static unsigned ids[32]; static int nids = -1, tries;
-    static unsigned done[32]; static int ndone;
+    static unsigned ids[33]; static float dir[33]; static int nids = -1, tries;
+    static unsigned done[33]; static int ndone;
     if (!cfg.widescreen || !cfg.slideouts_to_edge || !g_game || !ws_on() || g_exeLo != 0x400000 || g_bbH <= 0) return;
     if (nids < 0) {   /* read the groups once from the menu layout the game loaded */
         nids = 0;
         FILE *f = fopen(menu_path(), "rb");
         if (!f) { slog("slide-outs: %s not readable", menu_path()); return; }
         char line[256]; unsigned id = 0;
+        /* Parked panels: the stopwatch (OAE group, GWX dial) at x=1890..1893, GWX's clock at x=-300 and GWX's chart
+           tabs/sheets (group "Charts" 0x3F002000, x=1466 inside "Group messages" 0x3F040000 at x=394, so 1860 in the
+           frame) sit at or beyond the 16:9 edge and are dragged in. Which side comes from this game's own layout, so
+           OAE's clock (inside the frame, x=1244) stays put. An item with a parent is judged by its absolute x. */
+        static const struct { unsigned id, parent; } PARKED[] = {{0x3FF00000, 0}, {0x3FE00000, 0}, {0x3F002000, 0x3F040000}};
+        float parentx[sizeof PARKED / sizeof PARKED[0]] = {0};
         while (fgets(line, sizeof line, f)) {
             if (line[0] == '[') id = 0;
             else if (!_strnicmp(line, "ItemID=", 7)) id = (unsigned)strtoul(line + 7, NULL, 0);
-            else if (!_strnicmp(line, "HorizSlide=", 11) && id && atof(line + 11) < 0.0 && nids < 32) ids[nids++] = id;
+            else if (!_strnicmp(line, "HorizSlide=", 11) && id && atof(line + 11) < 0.0 && nids < 32) { dir[nids] = -1.0f; ids[nids++] = id; }
+            else if (!_strnicmp(line, "Pos=", 4) && id && cfg.parked_to_edge && nids < 32) {
+                float px, py, pw, ph; int k;
+                if (sscanf(line + 4, "%f,%f,%f,%f", &px, &py, &pw, &ph) == 4) {
+                    for (k = 0; k < (int)(sizeof PARKED / sizeof PARKED[0]); k++) {
+                        if (PARKED[k].parent && PARKED[k].parent == id) parentx[k] = px;   /* the parent comes first in the file */
+                        if (PARKED[k].id != id) continue;
+                        float ax = px + parentx[k];
+                        if (ax >= (float)g_bbW - 100.0f) { dir[nids] = 1.0f; ids[nids++] = id; }
+                        else if (ax + pw <= 100.0f) { dir[nids] = -1.0f; ids[nids++] = id; }
+                    }
+                }
+            }
         }
         fclose(f);
-        slog("slide-outs: %d left-edge group(s) in %s", nids, menu_path());
+        slog("slide-outs: %d group(s) to move in %s", nids, menu_path());
     }
     if (ndone >= nids || tries > 2000) return;
     tries++;
@@ -209,8 +227,8 @@ void slideouts_to_edge(void) {
         BYTE *it = (BYTE *)find(g_game, ids[i], NULL, 1);
         if (!it) continue;
         float *x = &FIELD(it, ITEM_X, float);
-        slog("slide-outs: item 0x%08x x %.1f -> %.1f (HorizSlide %.1f)", ids[i], *x, *x - extra, FIELD(it, ITEM_HSLIDE, float));
-        *x -= extra;
+        slog("slide-outs: item 0x%08x x %.1f -> %.1f (HorizSlide %.1f)", ids[i], *x, *x + dir[i] * extra, FIELD(it, ITEM_HSLIDE, float));
+        *x += dir[i] * extra;
         done[ndone++] = ids[i];
     }
 }
