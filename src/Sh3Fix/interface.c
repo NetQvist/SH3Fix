@@ -50,7 +50,8 @@ static int damage_texture(BYTE *tex) {
    spanning the whole game width on a widened camera is stretched to the visible width when its texture is at most
    512 px wide (plain fills, filters); 1920-wide pictures (menu backgrounds, periscope/UZO masks) keep their size. */
 typedef struct { float f[13]; } F13;
-/* Two parked zero-size crew progress bars can draw into the ultrawide margin. */
+/* Two unused-looking crew progress bars are parked outside the 16:9 canvas. Suppress only their
+   draw while they retain the exact zero-sized parked geometry; later repositioning remains functional. */
 static void (__thiscall *o_CrewBarDraw)(void *, void *);
 static void __fastcall h_CrewBarDraw(void *self, void *edx, void *camera) {
     (void)edx;
