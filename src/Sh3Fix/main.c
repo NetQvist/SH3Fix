@@ -228,6 +228,7 @@ void load_config(HINSTANCE self) {
     cfg.ls_enabled = I("LoadScreens", "Enabled", 1);
     cfg.shot_enabled = I("Screenshot", "Enabled", 1);
     cfg.shot_sound = I("Screenshot", "Sound", 1);
+    cfg.shot_winshifts = I("Screenshot", "WinShiftS", 0);
     cfg.debug_log = I("Debug", "Log", 0);
 #undef I
     cfg.ls_tx = ini_float("LoadScreens", "tx", 0.044f, ini);
@@ -260,7 +261,7 @@ static void log_config(void) {
         slog("flipModel=%d maxFrameLatency=%d", cfg.flip_model, cfg.frame_latency);
     if (cfg.d3d9ex) slog("D3D9Ex=%d: the game gets a Direct3D 9Ex device; managed buffers go to the default pool, managed textures %s",
                          cfg.d3d9ex, cfg.d3d9ex == 1 ? "become static default textures filled through staging copies" : "become dynamic default textures");
-    slog("screenshot=%d sound=%d folder=%s", cfg.shot_enabled, cfg.shot_sound, cfg.shot_folder);
+    slog("screenshot=%d sound=%d winshifts=%d folder=%s", cfg.shot_enabled, cfg.shot_sound, cfg.shot_winshifts, cfg.shot_folder);
     slog("skipIntro=%d anisotropicFiltering=%d uiFilter=%d", cfg.skip_intro, cfg.anisotropic_filtering, cfg.ui_filter);
     slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
          cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);

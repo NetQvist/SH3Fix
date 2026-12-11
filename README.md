@@ -156,8 +156,9 @@ The reference file leaves all four options off. The OAE profile enables the fram
 ### `[Screenshot]` — Print Screen screenshots
 | Key | Default | Meaning |
 |---|---|---|
-| `Enabled` | 1 | 1 = Print Screen and Win+Shift+S save a PNG while the game is in front. SH3Fix captures from the D3D9 backbuffer before presentation and uses the downsampled image when supersampling. 0 restores the system Print Screen and the game's Ctrl+F11 BMP capture |
+| `Enabled` | 1 | 1 = Print Screen saves a PNG while the game is in front. SH3Fix captures from the D3D9 backbuffer before presentation and uses the downsampled image when supersampling. 0 restores the system Print Screen and the game's Ctrl+F11 BMP capture |
 | `Sound` | 1 | 1 = a short tick when a screenshot is taken |
+| `WinShiftS` | 0 | 1 = Win+Shift+S (what the camera key on keyboards without a Print Screen key sends) also saves a PNG, and Windows' Snipping Tool doesn't open. 0 leaves Win+Shift+S to Windows |
 | `Folder` | Screenshots | Folder for the PNGs (`SH3_<date>_<time>.png`), relative to the game folder or a full path |
 
 ### `[Debug]` — troubleshooting
