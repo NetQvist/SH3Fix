@@ -58,6 +58,7 @@ typedef struct {
     /* [Screenshot] */
     int shot_enabled;                         /* Print Screen saves a PNG (screenshot.c); 0 = the game's own CTRL+F11 BMP */
     int shot_sound;                           /* Sound: a short tick when a shot is taken */
+    int shot_winshifts;                       /* WinShiftS: Win+Shift+S also takes a shot (and is kept from Windows) */
     char shot_folder[MAX_PATH];               /* Folder: relative to the game folder, or a full path */
     /* [Debug] */
     int debug_log;
