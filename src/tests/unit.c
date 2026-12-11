@@ -236,6 +236,32 @@ static BYTE *tex_new(int w, int h, const char *name, int sTexture) {
 static void cam_set_texture(void *cam, FakeMat *m, BYTE *tex) { *(FakeMat **)((BYTE *)cam + 0x1d0) = m; *(BYTE **)(m->b + 0x50) = tex; }
 static struct { int calls; F13 a; } rDB;
 static void __fastcall rec_DrawBitmap(void *self, void *edx, F13 a) { (void)self; (void)edx; rDB.calls++; rDB.a = a; }
+static int g_barDrawCalls;
+static void __fastcall rec_CrewBarDraw(void *self, void *edx, void *camera) {
+    (void)self; (void)edx; (void)camera; g_barDrawCalls++;
+}
+TEST(t_parked_crew_bars) {
+    BYTE bar[0x100] = {0};
+    void *cam = cam_new();
+    ws_setup(); cfg.hide_damage_sprites = 1; wide_cam_set(cam, WS_K);
+    SET_ORIG(o_CrewBarDraw, rec_CrewBarDraw); g_barDrawCalls = 0;
+    FIELD(bar, 0x0c, unsigned) = 0x670000cfu;
+    FIELD(bar, 0x78, float) = -100.0f; FIELD(bar, 0x7c, float) = 668.0f;
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 0);
+    FIELD(bar, 0x0c, unsigned) = 0x670000d0u;
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 0);
+    FIELD(bar, 0x84, float) = 5.0f;
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 1);
+    FIELD(bar, 0x84, float) = 0.0f; FIELD(bar, 0x78, float) = 100.0f;
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 2);
+    FIELD(bar, 0x78, float) = -100.0f; FIELD(bar, 0x0c, unsigned) = 0x670000ceu;
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 3);
+    FIELD(bar, 0x0c, unsigned) = 0x670000cfu; cfg.hide_damage_sprites = 0;
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 4);
+    cfg.hide_damage_sprites = 1; wide_cam_set(cam, 1.0f);
+    h_CrewBarDraw(bar, NULL, cam); CHECK_I(g_barDrawCalls, 5);
+    free(cam);
+}
 static F13 f13(float x, float y, float w, float h) { F13 a = {{x, y, w, h, -1, 1, 1, 1, 1, 0, 0, 1, 1}}; return a; }
 
 TEST(t_draw_bitmap) {
@@ -1734,6 +1760,7 @@ int main(int argc, char **argv) {
     RUN(t_sun_halo_marker);
     RUN(t_sun_halo_strength);
     RUN(t_draw_bitmap);
+    RUN(t_parked_crew_bars);
     RUN(t_draw_primitive);
     RUN(t_ui_clip);
     RUN(t_map_viewport);
