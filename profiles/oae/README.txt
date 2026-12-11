@@ -16,15 +16,17 @@ This build also has two experimental features switched on:
 
 Screenshots
 -----------
-While the game is in front, Print Screen (alone or with Alt, Ctrl, Shift or the Windows key) and Win+Shift+S (what
-the camera key on keyboards without a Print Screen key sends) save one PNG per press in the "Screenshots" folder in
-the game folder, named SH3_<date>_<time>.png, at the real render size. A short, quiet tick tells you the picture was
-captured. Windows does nothing else with the key (no Snipping Tool, no copy to the clipboard), and the game's own
-Ctrl+F11 does nothing. [Screenshot] Sound=0 in sh3fix.ini turns the tick off; [Screenshot] Enabled=0 gives Print
-Screen back to Windows and Ctrl+F11 back to the game.
+While the game is in front, Print Screen (alone or with Alt, Ctrl, Shift or the Windows key) saves one PNG per press
+in the "Screenshots" folder in the game folder, named SH3_<date>_<time>.png, at the real render size. A short,
+quiet tick tells you the picture was captured. Windows does nothing else with the key (no Snipping Tool, no copy to
+the clipboard), and the game's own Ctrl+F11 does nothing. [Screenshot] Sound=0 in sh3fix.ini turns the tick off;
+[Screenshot] Enabled=0 gives Print Screen back to Windows and Ctrl+F11 back to the game. If your keyboard has no
+Print Screen key but a camera key (which sends Win+Shift+S), set [Screenshot] WinShiftS=1 to have that key save a
+PNG too, instead of opening the Snipping Tool.
 
-To do this, SH3Fix watches the Print Screen and Win+Shift+S keys while the game is running (a keyboard hook). Some
-antivirus tools warn about programs that do that. It acts only on those two, and only while the game is in front.
+To do this, SH3Fix watches the Print Screen key (and Win+Shift+S with WinShiftS=1) while the game is running (a
+keyboard hook). Some antivirus tools warn about programs that do that. It acts only on those keys, and only while the
+game is in front.
 
 On Linux (Wine/Proton): if your desktop (GNOME, KDE and others) uses Print Screen for its own screenshot tool, the
 game never sees the key and you get the desktop's screenshot, not SH3Fix's. To get SH3Fix's, unbind Print Screen in

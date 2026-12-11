@@ -7,8 +7,8 @@
 //  - Key (its own thread, started when the game window is created): a WH_KEYBOARD_LL hook. While the game window is
 //    the foreground window and not minimised, Print Screen with any modifier is taken: one shot per press (auto-repeat
 //    ignored), and neither the key-down nor the key-up reaches Windows (no Snipping Tool, clipboard copy or
-//    Win+PrtScn file). Otherwise the key goes to Windows as usual. The hook thread only pumps messages, so the game's
-//    loading stalls never hold up the keyboard. Under Wine the hook only sees keys Wine gets: a Linux desktop that
+//    Win+PrtScn file). With WinShiftS=1, Win+Shift+S is taken the same way. Otherwise the key goes to Windows as
+//    usual. The hook thread only pumps messages, so the game's loading stalls never hold up the keyboard. Under Wine the hook only sees keys Wine gets: a Linux desktop that
 //    keeps Print Screen for itself takes its own screenshot instead.
 //  - Tick ([Screenshot] Sound=1): a short quiet click made in memory (no file), played with PlaySound as soon as the
 //    frame has been read back and queued, i.e. right after the key press, not after the (slow) write. A shot whose
@@ -320,11 +320,12 @@ static void mask_modifier(void) {
     SendInput(2, in, sizeof in[0]);
 }
 
-/* Win+Shift+S is what the camera key on some keyboards (no Print Screen key) sends as one press. It is taken
-   exactly like Print Screen, so the Snipping Tool overlay never steals focus from the game. */
+/* Win+Shift+S is what the camera key on some keyboards (no Print Screen key) sends as one press. With [Screenshot]
+   WinShiftS=1 it is taken exactly like Print Screen, so the Snipping Tool overlay never steals focus from the game;
+   with 0 (the default) the S key is left alone and Win+Shift+S opens the Snipping Tool as usual. */
 static LRESULT CALLBACK prt_hook(int code, WPARAM msg, LPARAM l) {
     const KBDLLHOOKSTRUCT *k = (const KBDLLHOOKSTRUCT *)l;
-    if (code == HC_ACTION && (k->vkCode == VK_SNAPSHOT || k->vkCode == 'S')) {
+    if (code == HC_ACTION && (k->vkCode == VK_SNAPSHOT || (k->vkCode == 'S' && cfg.shot_winshifts))) {
         int *held = k->vkCode == VK_SNAPSHOT ? &g_prtHeld : &g_snipHeld;
         int down = !(k->flags & LLKHF_UP);
         if (down && game_in_front()) {
