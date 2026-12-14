@@ -36,6 +36,7 @@ The reference `sh3fix.ini` leaves these options off. OAE enables `D3D9Ex`, outpu
   - the 3D image keeps its proportions (only the horizontal view widens, so the sun is round);
   - effects that redraw the whole view (GWX's water-surface effect in free camera) cover the full width;
   - the side areas no longer flash black when a dialog opens and closes.
+- **Particle effects at their proper size.** Above the game's layout resolution (output scaling, supersampling, ultrawide) smoke, wake foam, spray and splashes keep their intended size instead of shrinking with the render scale (`[Display] ScaleParticles`, on by default).
 - **Sun glare and halo corrections.** The glare probe follows the sun when rendering above the game's layout resolution. In ultrawide, the halo and its marker follow the widened camera projection.
 
 ## Installation
@@ -102,6 +103,7 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `UiFilter` | 0 | Bilinear filtering for fonts, menu bitmaps and menu controls. 0 = game defaults, 1 = smooth when the backbuffer exceeds the game's layout resolution, 2 = always smooth. `sh3fix.log` shows a `UiFilter:` line for each kind of texture it changed |
 | `FixSunGlareProbe` | 1 | Remap the sun-glare probe when the real backbuffer is larger than the game's layout resolution |
 | `SunGlareCountScale` | 1 | Normalise the remapped probe's sample count so higher render resolutions keep the game's glare strength |
+| `ScaleParticles` | 1 | Keep smoke, wake foam, spray and splashes at their intended size when rendering above the game's layout resolution. The game sizes these sprites in its own pixels, so without it they shrink by the render scale (2× supersampling: half size): smoke breaks into separate puffs and spray into white specks. `sh3fix.log` shows `ScaleParticles:` lines (the program found, the scale, the device's largest point size) |
 | `SunHaloStrength` | 1 | Brightness of the glow around the sun: 1 = the game's own, 2 = twice as bright, 0 = none (up to 10). The halo takes its colour from the weather and the sun's height, so it is faint in overcast and with a low sun; 2–3 gives a clearer glow there |
 
 ### `[Widescreen]` — ultrawide (experimental)

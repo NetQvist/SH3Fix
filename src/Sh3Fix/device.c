@@ -11,6 +11,7 @@ LONG g_realW, g_realH;
 IDirect3DSurface9 *g_bbSurf;           /* real backbuffer surface (pointer only, for comparisons) */
 static int g_rtIsBB = 1;               /* render target 0 is the backbuffer */
 static D3DVIEWPORT9 g_realVp;          /* last real viewport set */
+float g_vpScale = 1.0f;                /* real/game width of the last game viewport (particles.c) */
 static unsigned g_presents;
 
 static void log_pp(const char *tag, const D3DPRESENT_PARAMETERS *p) {
@@ -443,7 +444,13 @@ static HRESULT WINAPI h_SetSamplerState(IDirect3DDevice9 *dev, DWORD sampler, D3
 
 static HRESULT WINAPI h_SetRenderTarget(IDirect3DDevice9 *dev, DWORD i, IDirect3DSurface9 *s) {
     if (d3d_runtime_call(__builtin_return_address(0))) return o_SetRenderTarget(dev, i, s);
-    if (dev == g_dev && i == 0) g_rtIsBB = (s == g_bbSurf);
+    if (dev == g_dev && i == 0) {
+        g_rtIsBB = (s == g_bbSurf);
+        /* Setting render target 0 also resets the viewport to the whole target, without a SetViewport call: on the
+           backbuffer that is the full game viewport mapped to the full real one, elsewhere the game's own size.
+           Particles drawn before the game's next SetViewport (after the sun probe or a reflection pass) need it. */
+        g_vpScale = (g_rtIsBB && ws_on() && g_bbW > 0) ? (float)g_realW / (float)g_bbW : 1.0f;
+    }
     return o_SetRenderTarget(dev, i, s);
 }
 
@@ -454,6 +461,7 @@ static HRESULT WINAPI h_SetViewport(IDirect3DDevice9 *dev, const D3DVIEWPORT9 *v
         D3DVIEWPORT9 m;
         ws_map_viewport(v, &m);
         g_realVp = m;
+        g_vpScale = v->Width > 0 ? (float)m.Width / (float)v->Width : 1.0f;
         static D3DVIEWPORT9 wseen[48]; static int nw;
         if (seen_first(wseen, &nw, 48, v, sizeof *v))
             dlog("ws viewport %lu,%lu %lux%lu -> %lu,%lu %lux%lu from %p", v->X, v->Y, v->Width, v->Height,
@@ -462,6 +470,7 @@ static HRESULT WINAPI h_SetViewport(IDirect3DDevice9 *dev, const D3DVIEWPORT9 *v
     }
     if (dev == g_dev && v) {
         g_realVp = *v;
+        g_vpScale = 1.0f;
         static DWORD seen[32][4]; static int nseen;
         DWORD key[4] = {v->X, v->Y, v->Width, v->Height};
         if (seen_first(seen, &nseen, 32, key, sizeof key))
@@ -488,7 +497,7 @@ static HRESULT WINAPI h_Reset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *p) {
         ws_leave(p, vw, vh, hr);
         slog("  Reset -> 0x%lx", hr);
         ws_refresh_bb(dev);
-        if (SUCCEEDED(hr)) apply_frame_latency(dev);
+        if (SUCCEEDED(hr)) { apply_frame_latency(dev); particles_device_reset(dev); }
         repaint();
     }
     return hr;
@@ -593,9 +602,11 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
                 }
                 loadscreen_hook_device(vt);
                 sun_hook_device(vt);
+                particles_hook_device(vt);
                 slog("  device hooks: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
             }
             if (o_SetSamplerState) init_anisotropy(*out);
+            particles_device_reset(*out);
             ex_device_created(*out, *(void ***)*out);
             apply_frame_latency(*out);
             if (cfg.flip_model && !g_exDevice) slog("flip model: off (not a 9Ex device)");

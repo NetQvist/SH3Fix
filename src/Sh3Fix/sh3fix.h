@@ -7,6 +7,7 @@
 //   widescreen.c Hor+: camera widening (sCamera::SetParameters), pillarbox cameras, scene render-target effects
 //   interface.c  2D layer in widescreen: interface clip, overlays, damage sprites, left-edge slide-outs
 //   sun.c        sun halo, alpha marker, glare probe copy and count
+//   particles.c  ScaleParticles: particle point sprites sized for the real backbuffer
 //   gamesize.c   game object size, menu layout file, event camera view, centred message box
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
@@ -35,6 +36,7 @@ typedef struct {
     int fix_dialog_cursor, no_dialog_warp;
     char monitor[64];                         /* Monitor: "0"/empty = primary, N = DISPLAYN, or a device name */
     int fix_sun_probe, sun_count_scale;
+    int scale_particles;                      /* ScaleParticles: particle sprite sizes follow the real backbuffer (particles.c) */
     int ui_filter;                            /* UiFilter: 0 = game's, 1 = linear UI textures when scaled, 2 = always (uifilter.c) */
     float sun_halo_strength;                  /* SunHaloStrength: halo brightness multiplier, 1 = the game's */
     /* [Widescreen] */
@@ -163,6 +165,7 @@ extern float g_rtK;
 extern int g_inSceneBlit;             /* inside sh3.exe!SH3_SCENE_BLIT */
 extern int g_probeRemapped;           /* last sun probe copy came from the backbuffer and was remapped */
 extern IDirect3DSurface9 *g_bbSurf;   /* real backbuffer surface (pointer only, for comparisons) */
+extern float g_vpScale;               /* real/game width of the last viewport the game set (1 = not mapped) */
 
 /* window.c */
 int from_exe(void *ra);
@@ -204,6 +207,11 @@ void slideouts_to_edge(void);
 /* sun.c */
 void install_sun_hooks(void);
 void sun_hook_device(void **vt);
+/* particles.c */
+int pt_is_particle_shader(const DWORD *fn);
+void particles_hook_device(void **vt);
+void particles_device_reset(IDirect3DDevice9 *dev);
+void particles_report(void);
 /* gamesize.c */
 void install_game_size_hooks(void);
 const char *menu_path(void);

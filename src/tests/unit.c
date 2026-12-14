@@ -824,6 +824,145 @@ TEST(t_sun_probe) {
     CHECK_I(rSR.sr.left, 100);
 }
 
+/* ScaleParticles: the particle program's tokens (vs_1_1, from Particles.act's "ParticlesProgram", reduced to the two
+   instructions that matter: mul r7.x, c7.w, r7.z / mov oPts, r6.x) and the constant scaling. */
+static const DWORD k_ptShader[] = {0xfffe0101, 0x00000005, 0x80010007, 0xa0ff0007, 0x80aa0007,
+                                   0x00000001, 0xc0010002, 0x80000006, 0x0000ffff};
+static struct { int calls; UINT start, count; float c7w, c6x; float max, min; int states; } rPT;
+static HRESULT WINAPI rec_SetVSConst(IDirect3DDevice9 *d, UINT start, const float *v, UINT count) {
+    (void)d; rPT.calls++; rPT.start = start; rPT.count = count;
+    if (start <= 7 && start + count > 7) { rPT.c7w = v[(7 - start) * 4 + 3]; rPT.c6x = start <= 6 ? v[(6 - start) * 4] : 0; }
+    return S_OK;
+}
+static HRESULT WINAPI rec_PtRS(IDirect3DDevice9 *d, D3DRENDERSTATETYPE s, DWORD v) {
+    (void)d; rPT.states++;
+    if (s == D3DRS_POINTSIZE_MAX) rPT.max = pt_f(v);
+    if (s == D3DRS_POINTSIZE_MIN) rPT.min = pt_f(v);
+    return S_OK;
+}
+static HRESULT WINAPI rec_SetVS(IDirect3DDevice9 *d, IDirect3DVertexShader9 *s) { (void)d; (void)s; return S_OK; }
+/* the device state pt_scale/pt_current read */
+static struct { IDirect3DVertexShader9 *vs; IDirect3DSurface9 *rt; D3DVIEWPORT9 vp; } fPT;
+static HRESULT WINAPI fd_GetVertexShader(IDirect3DDevice9 *d, IDirect3DVertexShader9 **s) { (void)d; *s = fPT.vs; return S_OK; }
+static HRESULT WINAPI fd_GetRenderTarget(IDirect3DDevice9 *d, DWORD i, IDirect3DSurface9 **s) { (void)d; (void)i; *s = fPT.rt; return S_OK; }
+static HRESULT WINAPI fd_GetViewport(IDirect3DDevice9 *d, D3DVIEWPORT9 *v) { (void)d; *v = fPT.vp; return S_OK; }
+static HRESULT WINAPI fd_GetRenderState(IDirect3DDevice9 *d, D3DRENDERSTATETYPE s, DWORD *v) { (void)d; (void)s; *v = 0; return S_OK; }
+static ULONG WINAPI fvs_Release(IDirect3DVertexShader9 *s) { (void)s; return 1; }
+static IDirect3DVertexShader9Vtbl fakeVsVt;
+static IDirect3DVertexShader9 fakeVsProg = {&fakeVsVt}, fakeVsOther = {&fakeVsVt};
+static void pt_vp(DWORD x, DWORD y, DWORD w, DWORD h) { fPT.vp.X = x; fPT.vp.Y = y; fPT.vp.Width = w; fPT.vp.Height = h; }
+static HRESULT WINAPI rec_SetRT(IDirect3DDevice9 *d, DWORD i, IDirect3DSurface9 *s) { (void)d; (void)i; (void)s; return S_OK; }
+TEST(t_scale_particles) {
+    /* recognition */
+    CHECK_I(pt_is_particle_shader(k_ptShader), 1);
+    DWORD noPts[9]; memcpy(noPts, k_ptShader, sizeof noPts); noPts[6] = 0x80010006;   /* mov r6.x instead of oPts */
+    CHECK_I(pt_is_particle_shader(noPts), 0);
+    DWORD otherC[9]; memcpy(otherC, k_ptShader, sizeof otherC); otherC[3] = 0xa0ff0008;   /* c8.w */
+    CHECK_I(pt_is_particle_shader(otherC), 0);
+    DWORD ps[9]; memcpy(ps, k_ptShader, sizeof ps); ps[0] = 0xffff0101;                 /* a pixel shader */
+    CHECK_I(pt_is_particle_shader(ps), 0);
+    /* the needed tokens only inside a comment block: not a match */
+    const DWORD comment[] = {0xfffe0101, 0x0003fffe, 0xc0010002, 0xa0ff0007, 0x00000000, 0x0000ffff};
+    CHECK_I(pt_is_particle_shader(comment), 0);
+    CHECK_I(pt_is_particle_shader(NULL), 0);
+
+    /* scaling: c7.w and the point size limits follow the device's render target and viewport (widescreen 3440x1440
+       real, 1920x1080 game: full viewport 3440/1920, any other 1440/1080) */
+    cfg.scale_particles = 1; g_dev = &fakeDev; memset(&rPT, 0, sizeof rPT);
+    fakeVsVt.Release = fvs_Release;
+    fakeDevVt.GetVertexShader = fd_GetVertexShader; fakeDevVt.GetRenderTarget = fd_GetRenderTarget;
+    fakeDevVt.GetViewport = fd_GetViewport; fakeDevVt.GetRenderState = fd_GetRenderState;
+    SET_ORIG(o_SetVertexShaderConstantF, rec_SetVSConst); SET_ORIG(o_PtSetRenderState, rec_PtRS); SET_ORIG(o_SetVertexShader, rec_SetVS);
+    IDirect3DVertexShader9 *prog = &fakeVsProg, *other = &fakeVsOther;
+    g_ptShaderCount = 1; g_ptShaders[0] = prog; g_ptGameMax = 64.0f; g_ptGameMin = 1.0f; g_ptCapsMax = 8192.0f;
+    ws_setup(); g_bbSurf = (IDirect3DSurface9 *)&fsBB;
+    const float full = 3440.0f / 1920.0f, part = 1440.0f / 1080.0f;
+    fPT.vs = prog; fPT.rt = (IDirect3DSurface9 *)&fsBB; pt_vp(0, 0, 3440, 1440);
+    float regs[44 * 4];
+    for (int i = 0; i < 44 * 4; i++) regs[i] = (float)i;
+    g_vpScale = 1.0f;   /* a stale tracked scale does not matter */
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_F(rPT.c7w, 31.0f * full); CHECK_F(rPT.c6x, 24.0f); CHECK_F(regs[31], 31.0f);   /* caller's array untouched */
+    CHECK_F(rPT.max, 64.0f * full); CHECK_F(rPT.min, full);
+    /* a partial viewport (event camera, the centred 16:9 cameras): uniform scale */
+    pt_vp(440, 0, 2560, 1440);
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_F(rPT.c7w, 31.0f * part);
+    /* another render target: the game's size, unscaled, limits back at the game's */
+    fPT.rt = (IDirect3DSurface9 *)&fsProbe;
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_F(rPT.c7w, 31.0f); CHECK_F(rPT.max, 64.0f);
+    fPT.rt = (IDirect3DSurface9 *)&fsBB; pt_vp(0, 0, 3440, 1440);
+    /* another shader current on the device: passed through */
+    fPT.vs = other;
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_F(rPT.c7w, 31.0f);
+    fPT.vs = NULL;
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_F(rPT.c7w, 31.0f);
+    /* ...and c7 rescaled when the particle program is set next (the game uploads the block before the program) */
+    int calls = rPT.calls;
+    h_SetVertexShader(&fakeDev, prog);
+    CHECK_I(rPT.calls, calls + 1); CHECK_I(rPT.start, 7); CHECK_I(rPT.count, 1); CHECK_F(rPT.c7w, 31.0f * full);
+    CHECK_I(g_ptLateBlocks, 1);
+    h_SetVertexShader(&fakeDev, prog);                 /* once only */
+    CHECK_I(rPT.calls, calls + 1);
+    fPT.vs = other;                                    /* a block followed by another shader: dropped */
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    calls = rPT.calls;
+    h_SetVertexShader(&fakeDev, other);
+    h_SetVertexShader(&fakeDev, prog);
+    CHECK_I(rPT.calls, calls);
+    fPT.vs = prog;                                     /* a block with the program current: no rescale later */
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    calls = rPT.calls;
+    h_SetVertexShader(&fakeDev, prog);
+    CHECK_I(rPT.calls, calls);
+    fPT.vs = NULL;
+    /* another upload while the program is current (only the 44-register block is the particles'): passed through */
+    fPT.vs = prog;
+    h_SetVertexShaderConstantF(&fakeDev, 8, regs, 4);
+    CHECK_I(rPT.start, 8);
+    h_SetVertexShaderConstantF(&fakeDev, 7, regs, 1);
+    CHECK_F(rPT.c7w, 3.0f);
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 8);
+    CHECK_F(rPT.c7w, 31.0f);
+    /* the limits are written at every upload, even when unchanged (state blocks can change them behind our back) */
+    int writes = rPT.states;
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_I(rPT.states, writes + 4);
+    /* the game's own limit, scaled for the device's viewport and capped at the device's MaxPointSize */
+    g_ptCapsMax = 150.0f;
+    h_PtSetRenderState(&fakeDev, D3DRS_POINTSIZE_MAX, pt_dw(100.0f));
+    CHECK_F(g_ptGameMax, 100.0f); CHECK_F(rPT.max, 150.0f);
+    g_ptCapsMax = 8192.0f;
+    h_PtSetRenderState(&fakeDev, D3DRS_POINTSIZE_MAX, pt_dw(100.0f));
+    CHECK_F(rPT.max, 100.0f * full);
+    /* no bigger backbuffer: nothing scaled */
+    g_realW = 0; g_realH = 0;
+    h_SetVertexShaderConstantF(&fakeDev, 0, regs, 44);
+    CHECK_F(rPT.c7w, 31.0f); CHECK_F(rPT.max, 100.0f);
+    ws_setup();
+    /* other render states pass through */
+    int before = rPT.states;
+    h_PtSetRenderState(&fakeDev, D3DRS_ZENABLE, 1);
+    CHECK_I(rPT.states, before + 1);
+    /* SetRenderTarget resets the viewport to the whole target: the backbuffer gives the full mapping, others 1 */
+    SET_ORIG(o_SetRenderTarget, rec_SetRT);
+    ws_setup(); g_bbSurf = (IDirect3DSurface9 *)&fsBB;
+    h_SetRenderTarget(&fakeDev, 0, (IDirect3DSurface9 *)&fsProbe);
+    CHECK_F(g_vpScale, 1.0f); CHECK_I(g_rtIsBB, 0);
+    h_SetRenderTarget(&fakeDev, 0, (IDirect3DSurface9 *)&fsBB);
+    CHECK_F(g_vpScale, 3440.0f / 1920.0f); CHECK_I(g_rtIsBB, 1);
+    h_SetRenderTarget(&fakeDev, 1, (IDirect3DSurface9 *)&fsProbe);   /* other slots: no change */
+    CHECK_F(g_vpScale, 3440.0f / 1920.0f);
+    g_realW = 0; g_realH = 0;                                          /* same size as the game: 1 */
+    h_SetRenderTarget(&fakeDev, 0, (IDirect3DSurface9 *)&fsBB);
+    CHECK_F(g_vpScale, 1.0f);
+    g_ptShaderCount = 0; g_ptPending = 0; g_ptLateBlocks = 0; g_vpScale = 1.0f;
+}
+
 static unsigned __fastcall rec_QueryPoll(void *q, void *edx) { (void)edx; return *(unsigned *)((BYTE *)q + 0x2c); }
 static void __fastcall rec_QueryStop(void *q, void *edx) { (void)q; (void)edx; }
 TEST(t_sun_count) {
@@ -1402,6 +1541,7 @@ TEST(t_config_defaults) {
     CHECK_I(cfg.always_active, 1); CHECK_I(cfg.background_audio, 1); CHECK_I(cfg.no_power_throttling, 1);
     CHECK_I(cfg.widescreen, 0); CHECK_I(cfg.correct_aspect, 1); CHECK_I(cfg.widen_scene_effects, 1);
     CHECK_I(cfg.fix_sun_probe, 1); CHECK_I(cfg.fix_sun_halo, 1); CHECK_I(cfg.sun_count_scale, 1);
+    CHECK_I(cfg.scale_particles, 1);
     CHECK_I(cfg.out_w, 0); CHECK_I(cfg.out_h, 0); CHECK_I(cfg.supersample, 1);
     CHECK_I(cfg.anisotropic_filtering, 0);
     CHECK_I(cfg.clip_interface, 0); CHECK_I(cfg.widen_overlays, 1); CHECK_I(cfg.slideouts_to_edge, 1); CHECK_I(cfg.parked_to_edge, 1); CHECK_I(cfg.hide_damage_sprites, 1);
@@ -1774,6 +1914,7 @@ int main(int argc, char **argv) {
     RUN(t_loading);
     RUN(t_fast_binding);
     RUN(t_sun_probe);
+    RUN(t_scale_particles);
     RUN(t_sun_count);
     RUN(t_ws_enter_leave);
     RUN(t_present_params);

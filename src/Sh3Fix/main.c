@@ -196,6 +196,7 @@ void load_config(HINSTANCE self) {
     cfg.no_dialog_warp = I("Display", "NoDialogCursorWarp", 0);
     cfg.fix_sun_probe = I("Display", "FixSunGlareProbe", 1);
     cfg.sun_count_scale = I("Display", "SunGlareCountScale", 1);
+    cfg.scale_particles = I("Display", "ScaleParticles", 1);
     cfg.ui_filter = I("Display", "UiFilter", 0);
     if (cfg.ui_filter < 0 || cfg.ui_filter > 2) cfg.ui_filter = 1;
     cfg.widescreen = I("Widescreen", "Enabled", 0);
@@ -262,7 +263,8 @@ static void log_config(void) {
     if (cfg.d3d9ex) slog("D3D9Ex=%d: the game gets a Direct3D 9Ex device; managed buffers go to the default pool, managed textures %s",
                          cfg.d3d9ex, cfg.d3d9ex == 1 ? "become static default textures filled through staging copies" : "become dynamic default textures");
     slog("screenshot=%d sound=%d winshifts=%d folder=%s", cfg.shot_enabled, cfg.shot_sound, cfg.shot_winshifts, cfg.shot_folder);
-    slog("skipIntro=%d anisotropicFiltering=%d uiFilter=%d", cfg.skip_intro, cfg.anisotropic_filtering, cfg.ui_filter);
+    slog("skipIntro=%d anisotropicFiltering=%d uiFilter=%d scaleParticles=%d", cfg.skip_intro, cfg.anisotropic_filtering,
+         cfg.ui_filter, cfg.scale_particles);
     slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
          cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
     slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
@@ -518,6 +520,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         log_memory("at exit");
         ex_report();
         ui_filter_report();
+        particles_report();
         slog("sh3fix unloading");
         fclose(g_log); g_log = NULL;
     }

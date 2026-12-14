@@ -8,6 +8,7 @@
 #include "../Sh3Fix/widescreen.c"
 #include "../Sh3Fix/interface.c"
 #include "../Sh3Fix/sun.c"
+#include "../Sh3Fix/particles.c"
 #include "../Sh3Fix/gamesize.c"
 #include "../Sh3Fix/loadscreen.c"
 #include "../Sh3Fix/loading.c"
