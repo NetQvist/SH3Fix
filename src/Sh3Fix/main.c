@@ -57,6 +57,10 @@ static float ini_float(const char *sec, const char *key, float def, const char *
     char *e; double v = strtod(b, &e);
     return e == b ? def : (float)v;
 }
+static float ini_range(const char *sec, const char *key, float def, float lo, float hi, const char *ini) {
+    float v = ini_float(sec, key, def, ini);
+    return !(v >= lo) ? lo : v > hi ? hi : v;   /* NaN -> lo */
+}
 static int ini_bool(const char *sec, const char *key, int def, const char *ini) {
     char b[16];
     GetPrivateProfileStringA(sec, key, "", b, sizeof b, ini);
@@ -197,6 +201,7 @@ void load_config(HINSTANCE self) {
     cfg.fix_sun_probe = I("Display", "FixSunGlareProbe", 1);
     cfg.sun_count_scale = I("Display", "SunGlareCountScale", 1);
     cfg.scale_particles = I("Display", "ScaleParticles", 1);
+    cfg.ship_reflections = I("Display", "ShipReflections", 0);
     cfg.ui_filter = I("Display", "UiFilter", 0);
     if (cfg.ui_filter < 0 || cfg.ui_filter > 2) cfg.ui_filter = 1;
     cfg.widescreen = I("Widescreen", "Enabled", 0);
@@ -242,6 +247,11 @@ void load_config(HINSTANCE self) {
     cfg.sun_halo_strength = ini_float("Display", "SunHaloStrength", 1.0f, ini);
     if (!(cfg.sun_halo_strength >= 0.0f)) cfg.sun_halo_strength = 1.0f;   /* negative or NaN */
     if (cfg.sun_halo_strength > 10.0f) cfg.sun_halo_strength = 10.0f;
+    cfg.pp_aa = GetPrivateProfileIntA("PostProcess", "Antialiasing", 0, ini) ? 1 : 0;
+    cfg.pp_sharpen = ini_range("PostProcess", "Sharpen", 0.0f, 0.0f, 1.0f, ini);
+    cfg.pp_ao = ini_range("PostProcess", "AmbientOcclusion", 0.0f, 0.0f, 2.0f, ini);
+    cfg.pp_ao_radius = ini_range("PostProcess", "AmbientOcclusionRadius", 1.5f, 0.1f, 20.0f, ini);
+    cfg.pp_soft = ini_range("PostProcess", "SoftParticles", 0.0f, 0.0f, 2.0f, ini);
 }
 
 static void log_config(void) {
@@ -253,6 +263,8 @@ static void log_config(void) {
          cfg.slideouts_to_edge, cfg.hide_damage_sprites);
     slog("alwaysActive=%d backgroundAudio=%d noPowerThrottling=%d relayLowLevelHooks=%d", cfg.always_active,
          cfg.background_audio, cfg.no_power_throttling, cfg.relay_ll_hooks);
+    slog("postProcess: antialiasing=%d sharpen=%.2f ambientOcclusion=%.2f radius=%.1f softParticles=%.2f", cfg.pp_aa, cfg.pp_sharpen,
+         cfg.pp_ao, cfg.pp_ao_radius, cfg.pp_soft);
     slog("d3d9 runtime: %s", cfg.d3d9_dll);
     if (cfg.reshade_dll[0]) slog("ReShade D3D9 proxy: %s", cfg.reshade_dll);
     if (g_exRefused) slog("D3D9Ex=%d ignored with [System] D3D9Dll", g_exRefused);
@@ -501,6 +513,7 @@ void install_game_code_hooks(void) {
     install_sun_hooks();
     install_loading_hooks();
     install_ui_filter();
+    install_post_hooks();
     if (cfg.widescreen && g_kernel) {
         install_widescreen_hooks();
         install_interface_hooks();
@@ -521,6 +534,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         ex_report();
         ui_filter_report();
         particles_report();
+        post_report();
         slog("sh3fix unloading");
         fclose(g_log); g_log = NULL;
     }

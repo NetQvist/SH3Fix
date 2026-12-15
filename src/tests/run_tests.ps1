@@ -104,6 +104,11 @@ $configs = @(
        Must = @("comes from a new IDirect3D9Ex object", "is a 9Ex device", "resource creation hooks 6/6", "staging hooks 7/7",
                 "D3D9Ex: created in the default pool instead of managed so far: 2 textures, 1 cube, 0 volume (~0 MB), 1 vertex buffers, 1 index buffers (~0 MB); 0 textures without dynamic, 0 failed",
                 "D3D9Ex: static textures 2 created, 0 live; staging copies 3 made, freed 2 after the last level, 0 at load end, 1 with their texture; live ~0 MB (peak ~0 MB), 1 kept for textures written during play; 10 uploads, 0 failures") },
+    # [PostProcess]: the readable depth buffer is put in at creation and again after Reset (two Resets would fail otherwise)
+    @{ Name = "post";   Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[PostProcess]`r`nAntialiasing=1`r`nAmbientOcclusion=1`r`nSoftParticles=0.5`r`n";
+       Must = @("readable depth buffer (INTZ)", "SoftParticles: DrawPrimitive hook MH_OK", "PostProcess: main view sh3.exe!0x004d90f0") },
+    @{ Name = "postex"; Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Ex=1`r`n[PostProcess]`r`nAmbientOcclusion=1`r`nSoftParticles=0.5`r`n";
+       Must = @("is a 9Ex device", "readable depth buffer (INTZ)") },
     # [System] FlipModel + MaxFrameLatency on the 9Ex device: frames go through an additional FLIPEX swap chain
     @{ Name = "flip";   Args = @("scaled", 3840, 2160);  Ini = "[Display]`r`nBorderless=0`r`nOutputWidth=1920`r`nOutputHeight=1080`r`nSupersample=2`r`n[System]`r`nD3D9Ex=1`r`nFlipModel=1`r`nMaxFrameLatency=1`r`n";
        Must = @("flipModel=1 maxFrameLatency=1", "is a 9Ex device", "flip model: swap chain ", "2 buffers, synced to the refresh rate", "MaxFrameLatency: 3 -> 1 (0x0)");

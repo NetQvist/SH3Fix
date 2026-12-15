@@ -8,6 +8,8 @@
 //   interface.c  2D layer in widescreen: interface clip, overlays, damage sprites, left-edge slide-outs
 //   sun.c        sun halo, alpha marker, glare probe copy and count
 //   particles.c  ScaleParticles: particle point sprites sized for the real backbuffer
+//   post.c       [PostProcess]: edge smoothing, sharpening, contact shading; readable depth buffer
+//   softpart.c   SoftParticles: smoke and spray fade where they meet water and hulls
 //   gamesize.c   game object size, menu layout file, event camera view, centred message box
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
@@ -39,6 +41,12 @@ typedef struct {
     int scale_particles;                      /* ScaleParticles: particle sprite sizes follow the real backbuffer (particles.c) */
     int ui_filter;                            /* UiFilter: 0 = game's, 1 = linear UI textures when scaled, 2 = always (uifilter.c) */
     float sun_halo_strength;                  /* SunHaloStrength: halo brightness multiplier, 1 = the game's */
+    int ship_reflections;                     /* ShipReflections: every ship's water reflection visible at normal distances (widescreen.c) */
+    /* [PostProcess] (post.c, softpart.c); 0 = off */
+    int pp_aa;                                /* Antialiasing: edge smoothing of the 3D view */
+    float pp_sharpen;                         /* Sharpen: 0..1 */
+    float pp_ao, pp_ao_radius;                /* AmbientOcclusion: strength 0..2; AmbientOcclusionRadius: metres */
+    float pp_soft;                            /* SoftParticles: fade distance as a share of the sprite's size, 0..2 */
     /* [Widescreen] */
     int widescreen, correct_aspect, widen_scene_effects, clip_interface, widen_overlays, slideouts_to_edge, parked_to_edge;
     int hide_damage_sprites, fix_sun_halo;
@@ -85,7 +93,8 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 #define SH3_PLAY_INTRO_CALL 0x0040211f   /* WinMain's indirect call to Intro.dll!PlayIntro */
 #define SH3_GAME_INIT       0x00408d50   /* game object init(w, h, hwnd) */
 #define SH3_EVENT_CAM_AREA  0x0044d630   /* event camera "Cam Area" rect -> viewport fractions */
-#define SH3_SUN_HALO        0x00503940   /* sun halo draw, thiscall(glare, sCamera *) */
+#define SH3_MAIN_VIEW       0x004d90f0   /* draws the main 3D view (scene, sun, fade), before the interface; thiscall(view) */
+#define SH3_SUN_HALO        0x00503940  /* sun halo draw, thiscall(glare, sCamera *) */
 #define SH3_SCENE_BLIT      0x00504170   /* draws GameRenderTarget back over the view, fastcall(view) */
 #define SH3_MSGPAGE_PTR     0x0054499c   /* global: the "Page message" menu item */
 #define SH3_FOCUS_WARP_Y    0x004cb7d9   /* menu item focus, cursor warp: mov ecx,0x300 (768 - y flip), 5 bytes */
@@ -96,6 +105,9 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 #define ENVSIM_SUN_MARKER   0x12200      /* sun alpha marker, thiscall(sun, sCamera *, 2 unused) */
 /* SH3Controllers.act (RVA; same file in stock, GWX and OAE) */
 #define CONTROLLERS_REFL_RENDER 0x13540  /* WaterReflection::Render, thiscall(sCamera *, transform, bool) */
+#define REFL_MINVIS         0x54         /* WaterReflection: MinVisDim, MaxVisDim, 1 / (max - min) (floats) */
+#define REFL_MAXVIS         0x58
+#define REFL_INVRANGE       0x5c
 /* Kernel.dll (RVA, ImageBase 0x10000000) */
 #define KERNEL_PP_GLOBAL    0x685c4      /* D3DPRESENT_PARAMETERS global: W at +0, H at +4, Windowed at +0x20 */
 #define KERNEL_STEXTURE_VT  0x568c8      /* sTexture vtable */
@@ -218,6 +230,27 @@ int pt_is_particle_shader(const DWORD *fn);
 void particles_hook_device(void **vt);
 void particles_device_reset(IDirect3DDevice9 *dev);
 void particles_report(void);
+HRESULT particles_create_shader(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVertexShader9 **out);
+/* post.c */
+extern int g_inRuntimePresent;           /* >0: device calls come from SH3Fix's own passes, its hooks let them through (device.c) */
+extern IDirect3DTexture9 *g_poDepthTex;  /* readable depth buffer (INTZ) and its surface, NULL without */
+extern IDirect3DSurface9 *g_poDepthSurf;
+int post_supersample(void);              /* supersampling factor in use (device.c) */
+void post_device_lost(IDirect3DDevice9 *dev);
+void post_device_gone(void);
+void post_device_ready(IDirect3DDevice9 *dev);
+void post_depth_constants(const D3DMATRIX *m, float zc[4], float centre[4]);
+int post_view(IDirect3DDevice9 *dev);
+int post_ao(IDirect3DDevice9 *dev);
+void install_post_hooks(void);
+void post_report(void);
+/* softpart.c */
+int soft_translate(const DWORD *fn, DWORD *out, int cap);
+int soft_blend_mode(DWORD src, DWORD dst, float m[3]);
+void soft_program_created(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVertexShader9 *game);
+void soft_hook_device(void **vt);
+void soft_device_gone(void);
+void soft_report(void);
 /* gamesize.c */
 void install_game_size_hooks(void);
 const char *menu_path(void);
