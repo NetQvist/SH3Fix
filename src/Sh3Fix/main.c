@@ -223,6 +223,12 @@ void load_config(HINSTANCE self) {
     cfg.ld_no_tex_compression = I("Loading", "NoTextureCompression", 0);
     cfg.ld_fast_binding = I("Loading", "FastLateBinding", 1);
     cfg.ld_fast_dxt = I("Loading", "FastTextureCompression", 1);
+    cfg.mem_owners = I("Memory", "Owners", 0);
+    cfg.mem_mesh_data = I("Memory", "MeshData", 0);
+    cfg.mem_lfh = I("Memory", "LowFragmentationHeap", 0);
+    cfg.mem_compress_plain = I("Memory", "CompressPlainTextures", 0);
+    cfg.mem_compress_plain = cfg.mem_compress_plain > 0;   /* 2 (all textures) was dropped: it broke the menu video */
+    cfg.mem_share_textures = I("Memory", "ShareDuplicateTextures", 0);
     /* Without any setting: 1920x1080 (GWX-KC and OAE lay out their interface for it) */
     cfg.disp_w = I("Resolution", "DisplayWidth", 1920);
     cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
@@ -267,6 +273,8 @@ static void log_config(void) {
          cfg.ui_filter, cfg.scale_particles);
     slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
          cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
+    slog("memory: owners=%d meshData=%d lowFragmentationHeap=%d compressPlainTextures=%d shareDuplicateTextures=%d",
+         cfg.mem_owners, cfg.mem_mesh_data, cfg.mem_lfh, cfg.mem_compress_plain, cfg.mem_share_textures);
     slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
          cfg.fix_event_camera, cfg.fix_dialog_cursor, cfg.no_dialog_warp, cfg.sun_halo_strength, cfg.monitor);
     slog("loading-screen refit %s: tx=%.4f ty=%.4f sx=%.4f sy=%.4f maxscale=%d", cfg.ls_enabled ? "on" : "off",
@@ -478,6 +486,7 @@ static void install(HINSTANCE self) {
 
     AddVectoredExceptionHandler(0, crash_veh);
     MH_Initialize();
+    mem_install_early();
     g_mainTid = GetCurrentThreadId();
     install_window_hooks();
     install_exit_trace();
@@ -500,6 +509,7 @@ void install_game_code_hooks(void) {
     g_kernel = (UINT_PTR)GetModuleHandleA("Kernel.dll");
     install_sun_hooks();
     install_loading_hooks();
+    mem_install();
     install_ui_filter();
     if (cfg.widescreen && g_kernel) {
         install_widescreen_hooks();
@@ -518,6 +528,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
     } else if (reason == DLL_PROCESS_DETACH && g_log) {
         ClipCursor(NULL);
         log_memory("at exit");
+        mem_report("at exit");
         ex_report();
         ui_filter_report();
         particles_report();

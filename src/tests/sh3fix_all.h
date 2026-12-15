@@ -14,6 +14,7 @@
 #include "../Sh3Fix/loading.c"
 #include "../Sh3Fix/dxt.c"
 #include "../Sh3Fix/ex.c"
+#include "../Sh3Fix/memory.c"
 #include "../Sh3Fix/screenshot.c"
 #include "../Sh3Fix/trace.c"
 #include "../Sh3Fix/uifilter.c"
