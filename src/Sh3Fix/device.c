@@ -603,6 +603,7 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
                 loadscreen_hook_device(vt);
                 sun_hook_device(vt);
                 particles_hook_device(vt);
+                reflection_hook();
                 slog("  device hooks: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
             }
             if (o_SetSamplerState) init_anisotropy(*out);

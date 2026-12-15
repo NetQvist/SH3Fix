@@ -1450,6 +1450,10 @@ static int g_camSetRTCalls;
 static void __fastcall rec_CamSetRT(void *self, void *edx, void *tex, int a, int b, float x0, float y0, float x1, float y1, float pa) {
     (void)self; (void)edx; (void)tex; (void)a; (void)b; (void)x0; (void)y0; (void)x1; (void)y1; (void)pa; g_camSetRTCalls++;
 }
+static float g_reflSeen;
+static BYTE __fastcall rec_ReflRender(void *self, void *edx, void *cam, void *t, int b) {
+    (void)self; (void)edx; (void)t; g_reflSeen = cam_f(cam, 0xf0); return (BYTE)b;
+}
 TEST(t_scene_effects) {
     ws_setup(); cfg.widen_scene_effects = 1;
     void *cam = cam_new();
@@ -1467,6 +1471,32 @@ TEST(t_scene_effects) {
     h_CamSetRT(cam, NULL, rt, 0, 0, 0, 0, 1, 1, 1);
     CHECK(g_rtCam == NULL);
     CHECK_I(g_camSetRTCalls, 3);
+    /* the water's reflection: the mirror camera takes the factor of the widened camera it was copied from */
+    BYTE *water = tex_new(256, 256, "WaterEnvironment", 1);
+    void *mirror = cam_new();
+    cam_setf(cam, 0xe4, 0.7f); cam_setf(cam, 0x90, 12.0f); cam_setf(cam, 0x94, 3.0f); cam_setf(cam, 0x98, -7.0f);
+    cam_setf(mirror, 0xe4, 0.7f); cam_setf(mirror, 0x90, 12.0f); cam_setf(mirror, 0x94, -3.0f); cam_setf(mirror, 0x98, -7.0f);
+    h_CamSetRT(mirror, NULL, water, 0, 0, 0, 0, 1, 1, 1);      /* the view isn't widened */
+    CHECK(g_rtCam == NULL);
+    wide_cam_set(cam, WS_K); wide_cam_set(mirror, WS_K);       /* the mirror camera's own entry (left by its last release) doesn't count */
+    h_CamSetRT(mirror, NULL, water, 0, 0, 0, 0, 1, 1, 1);
+    CHECK(g_rtCam == mirror); CHECK_F(g_rtK, WS_K);
+    kernel_wh(256, 256);                                       /* Kernel's SetParameters call for the texture */
+    SET_ORIG(o_SetParameters, rec_SetParameters);
+    h_SetParameters(mirror, NULL, 0, 0, 1, 1, 1000, 0.01f, 0.7f, 16.0f / 9.0f, 0, 0);
+    CHECK_F(rSP.a[6], 0.7f * WS_K); CHECK_F(rSP.a[7], 16.0f / 9.0f * WS_K); CHECK_F(cam_f(mirror, 0xe4), 0.7f);
+    /* the size test for hiding reflections sees the 16:9 scale, only on the mirror camera and only during the call */
+    SET_ORIG(o_ReflRender, rec_ReflRender);
+    cam_setf(mirror, 0xf0, 1.0f / (0.7f * WS_K)); cam_setf(cam, 0xf0, 2.0f);
+    CHECK_I(h_ReflRender(NULL, NULL, mirror, NULL, 1), 1);
+    CHECK_F(g_reflSeen, 1.0f / 0.7f); CHECK_F(cam_f(mirror, 0xf0), 1.0f / (0.7f * WS_K));
+    CHECK_I(h_ReflRender(NULL, NULL, cam, NULL, 0), 0); CHECK_F(g_reflSeen, 2.0f);
+    h_CamReleaseRT(mirror, NULL);
+    CHECK(g_rtCam == NULL);
+    cam_setf(mirror, 0x98, -8.0f);                             /* another view's reflection */
+    h_CamSetRT(mirror, NULL, water, 0, 0, 0, 0, 1, 1, 1);
+    CHECK(g_rtCam == NULL);
+    free(mirror); free(water);
     free(cam); free(rt); free(other);
 }
 

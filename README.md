@@ -111,7 +111,7 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 |---|---|---|
 | `Enabled` | 0 | **Experimental.** Full-width 3D with a wider field of view, centred 16:9 interface. The keys below only apply when this is on |
 | `CorrectAspect` | 1 | Keep the 3D image's proportions (true Hor+). 0 = stretched sideways |
-| `WidenSceneEffects` | 1 | Widen effects that redraw the 3D view through a texture (GWX's water-surface effect) |
+| `WidenSceneEffects` | 1 | Widen effects that redraw the 3D view through a texture (GWX's water-surface effect) and the water's reflections, which otherwise appear too far from the middle of the screen |
 | `ClipInterface` | 0 | Cut interface drawing at the 16:9 edges (hides stray sprites, but also the clock and stopwatch) |
 | `WidenOverlays` | 1 | Stretch full-screen dimming/tint/filter layers across the whole width (full-screen pictures are left alone) |
 | `SlideOutsToEdge` | 1 | Move panels that slide out from the left edge to the real screen edge |

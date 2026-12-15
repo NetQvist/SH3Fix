@@ -94,6 +94,8 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 #define SH3_LOADSCREEN_CALL2 0x00493544
 /* EnvSim.act (RVA) */
 #define ENVSIM_SUN_MARKER   0x12200      /* sun alpha marker, thiscall(sun, sCamera *, 2 unused) */
+/* SH3Controllers.act (RVA; same file in stock, GWX and OAE) */
+#define CONTROLLERS_REFL_RENDER 0x13540  /* WaterReflection::Render, thiscall(sCamera *, transform, bool) */
 /* Kernel.dll (RVA, ImageBase 0x10000000) */
 #define KERNEL_PP_GLOBAL    0x685c4      /* D3DPRESENT_PARAMETERS global: W at +0, H at +4, Windowed at +0x20 */
 #define KERNEL_STEXTURE_VT  0x568c8      /* sTexture vtable */
@@ -101,10 +103,13 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 #define KERNEL_D3DX_FILTERTEX 0x2098a   /* static D3DX: D3DXFilterTexture, stdcall 4 args (ret 0x10 at +0x2ed) */
 #define KERNEL_TEX_FORMATS  0x6958c      /* texture loader's format table: 2 rows x 22 D3DFORMATs (uncompressed, DXT) */
 /* sCamera */
+#define CAM_POS_X           0x90         /* position x, y, z (floats) */
+#define CAM_POS_Z           0x98
 #define CAM_VP_X0           0xc4         /* viewport left, pixels (int) */
 #define CAM_VP_X1           0xcc         /* viewport right, pixels (int) */
 #define CAM_TANX            0xe4         /* stored tanX (float; the game reads it back) */
 #define CAM_PIXASPECT       0xec         /* stored pixel aspect (float) */
+#define CAM_INVTANX         0xf0         /* 1 / the tanX in use (float) */
 /* sh3.exe sun glare object (this of SH3_SUN_HALO) */
 #define GLARE_STRENGTH      0xb4         /* float halo strength 0..1, eased each frame by sh3.exe!0x00503ce0 */
 #define CAM_MATERIAL        0x1d0        /* 2D material; its texture at MAT_TEXTURE */
@@ -199,6 +204,7 @@ void wide_cam_set(void *cam, float k);
 int is_pillar(void *cam);
 void ws_map_viewport(const D3DVIEWPORT9 *v, D3DVIEWPORT9 *o);
 void install_widescreen_hooks(void);
+void reflection_hook(void);
 /* interface.c */
 void ui_enter(void);
 void ui_leave(void);

@@ -7,7 +7,7 @@
 //    and interface geometry, built for the original tanX, lands in the centred 16:9 region at full height. The
 //    stored tanX/pixel aspect are put back to the caller's values because the game reads them back and re-applies
 //    them. Only applied while Kernel's W,H are the virtual backbuffer size, so render-target cameras are left alone;
-//  - the GameRenderTarget scene pass (WidenSceneEffects) keeps the camera's factor;
+//  - the GameRenderTarget scene pass and the water's reflection pass (WidenSceneEffects) keep the camera's factor;
 //  - mouse: the centred virtual-aspect mapping (window.c) already matches.
 #include "sh3fix.h"
 
@@ -122,6 +122,22 @@ void ws_map_viewport(const D3DVIEWPORT9 *v, D3DVIEWPORT9 *o) {
 }
 
 /* ---------- scene render-target effects ---------- */
+/* Water reflection: sh3.exe!0x00502180 copies the view camera's frame and tanX into a mirror camera and renders the
+   mirrored scene into the 256x256 texture "WaterEnvironment"; the water's vertex program then looks it up by screen
+   position (oT1 = clip position * 0.5 + 0.5 of the view camera, which is widened). With the mirror camera at 16:9 every
+   reflection landed k times too far from the middle of the screen (GWX, 2026-12-16: a burning ship's reflection beside
+   the ship). So the mirror camera gets the factor of the camera it was copied from: same tanX, same position in x and z
+   (y is mirrored). A view that isn't widened (scope) has no such camera and keeps its 16:9 reflection. */
+static float mirror_cam_k(void *self) {
+    for (int i = 0; i < g_nwide; i++) {
+        void *c = g_wide[i].cam;
+        if (c == self || !readable((BYTE *)c + CAM_POS_X, CAM_TANX + 4 - CAM_POS_X)) continue;
+        if (FIELD(c, CAM_TANX, float) == FIELD(self, CAM_TANX, float) && FIELD(c, CAM_POS_X, float) == FIELD(self, CAM_POS_X, float) &&
+            FIELD(c, CAM_POS_Z, float) == FIELD(self, CAM_POS_Z, float))
+            return g_wide[i].k;
+    }
+    return 1.0f;
+}
 static void (__thiscall *o_CamSetRT)(void *, void *, int, int, float, float, float, float, float);
 static void __fastcall h_CamSetRT(void *self, void *edx, void *tex, int a, int b, float x0, float y0, float x1, float y1, float pa) {
     (void)edx;
@@ -131,6 +147,13 @@ static void __fastcall h_CamSetRT(void *self, void *edx, void *tex, int a, int b
         static int logged;
         if (logged++ < 3) slog("widescreen: scene render target %s %dx%d widened k=%.3f", name, FIELD(tex, TEX_W, int), FIELD(tex, TEX_H, int), k);
         g_rtCam = self; g_rtK = k;
+    } else if (cfg.widen_scene_effects && g_nwide && name && readable(name, 17) && lstrcmpiA(name, "WaterEnvironment") == 0) {
+        static int logged;
+        k = mirror_cam_k(self);
+        if (k > 1.0f) {
+            if (!logged++) slog("widescreen: water reflection widened k=%.3f", k);
+            g_rtCam = self; g_rtK = k;
+        }
     }
     o_CamSetRT(self, tex, a, b, x0, y0, x1, y1, pa);
 }
@@ -139,6 +162,28 @@ static void __fastcall h_CamReleaseRT(void *self, void *edx) {
     (void)edx;
     if (self == g_rtCam) g_rtCam = NULL;
     o_CamReleaseRT(self);
+}
+/* SH3Controllers.act's WaterReflection::Render hides an object's reflection by its size on screen: radius * camera
+   +0xf0 (1 / tanX in use) / distance, hidden below MinVisDim (0.1), full from MaxVisDim (0.5). The widened mirror camera
+   makes that size k times smaller, so reflections went away k times closer; it gets the 16:9 value for this call. */
+static BYTE (__thiscall *o_ReflRender)(void *, void *, void *, int);
+static BYTE __fastcall h_ReflRender(void *self, void *edx, void *cam, void *transform, int b) {
+    (void)edx;
+    if (!cam || cam != g_rtCam || !(g_rtK > 1.0f)) return o_ReflRender(self, cam, transform, b);
+    float f0 = FIELD(cam, CAM_INVTANX, float);
+    FIELD(cam, CAM_INVTANX, float) = f0 * g_rtK;
+    BYTE r = o_ReflRender(self, cam, transform, b);
+    FIELD(cam, CAM_INVTANX, float) = f0;
+    return r;
+}
+/* From device.c's CreateDevice hook: SH3Controllers.act is loaded by then. */
+void reflection_hook(void) {
+    if (!(cfg.widescreen && cfg.widen_scene_effects) || o_ReflRender) return;
+    HMODULE m = GetModuleHandleA("SH3Controllers.act");
+    if (!m) { slog("reflection size: SH3Controllers.act not loaded, left alone"); return; }
+    /* sub esp,0x20; push ebp; mov ebp,ecx; mov dword ptr [..],0 and the first `ret 0xc` */
+    hook_checked("reflection size SH3Controllers.act+0x13540", (BYTE *)m + CONTROLLERS_REFL_RENDER,
+                 "\x83\xec\x20\x55\x8b\xe9\xc7\x05", 8, 0x1d, "\xc2\x0c\x00", 3, (void *)h_ReflRender, &o_ReflRender);
 }
 /* sh3.exe!SH3_SCENE_BLIT (fastcall(view), plain ret): draws GameRenderTarget back over the view with a 2D quad whose
    points are on its stack, x = 0 / the game width. interface.c's DrawPrimitive hook widens such quads while it runs. */
