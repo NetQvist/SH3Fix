@@ -13,6 +13,7 @@
 #include "../Sh3Fix/loadscreen.c"
 #include "../Sh3Fix/loading.c"
 #include "../Sh3Fix/dxt.c"
+#include "../Sh3Fix/loadfast.c"
 #include "../Sh3Fix/ex.c"
 #include "../Sh3Fix/screenshot.c"
 #include "../Sh3Fix/trace.c"
