@@ -346,12 +346,13 @@ static LRESULT CALLBACK prt_hook(int code, WPARAM msg, LPARAM l) {
 
 static DWORD WINAPI key_thread(LPVOID unused) {
     (void)unused;
-    HMODULE self = NULL;
     MSG m;
     PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE);   /* create the message queue */
     if (cfg.shot_sound) tick_init();
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)prt_hook, &self);
-    HHOOK h = set_ll_hook_direct(WH_KEYBOARD_LL, prt_hook, self);
+    /* The exe's handle, not this DLL's: Windows refuses a hook DLL it hasn't seen before with error 126 once enough
+       different ones were used since the PC started (2026-12-16; even user32.dll). The exe is always accepted, and a
+       low-level hook runs on this thread, so its module is never loaded anywhere else. */
+    HHOOK h = set_ll_hook_direct(WH_KEYBOARD_LL, prt_hook, GetModuleHandleW(NULL));
     if (!h) { slog("screenshot: Print Screen hook not installed (error %lu), no screenshots", GetLastError()); return 0; }
     slog("screenshot: Print Screen hook installed on thread %lu, tick %s", GetCurrentThreadId(),
          !cfg.shot_sound ? "off" : g_playSound ? "on" : "unavailable");
