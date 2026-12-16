@@ -2,7 +2,7 @@
 
 SH3Fix is a **`d3d9.dll` proxy for Silent Hunter 3 (v1.4b)** that makes the game run as a borderless window on Windows 10/11. The stock profile preserves the original 1024×768 game layout and loading-screen projection. The GWX – Knight's Cross and OneAlex Extended profiles replace SH3 Enhancer and provide their 1920×1080 layout and loading-screen refit.
 
-Each [profile](#builds-per-game-profiles) has its own `sh3fix.ini`. OAE also enables D3D9Ex, output scaling and three faster-loading options.
+Each [profile](#builds-per-game-profiles) has its own `sh3fix.ini`. This experimental build turns on D3D9Ex, output scaling, faster loading and the effects on the 3D view in all of them.
 
 Developed and tested with **GWX – Knight's Cross 2.5** and **OneAlex Extended (OAE)**, both with h.sie's exe patch, on a 3440×1440 monitor at 144 Hz. The stock profile has a Direct3D smoke test for its 1024×768 backbuffer and original loading-screen projection. An in-game test with the stock Steam executable is pending.
 
@@ -18,8 +18,8 @@ Developed and tested with **GWX – Knight's Cross 2.5** and **OneAlex Extended 
 - **DPI-aware**, so Windows doesn't blur the game with its own scaling.
 - **Any monitor** (`[Display] Monitor`): run the game on a monitor other than the primary one. The game's camera mouselook assumed the primary monitor (the view spun on any other); that is fixed too.
 
-## Optional features (off by default)
-The reference `sh3fix.ini` leaves these options off. OAE enables `D3D9Ex`, output scaling, `LoadScreenMaxFps`, `FastTextureCompression` and `FastLateBinding`.
+## Optional features
+In this experimental build the reference `sh3fix.ini` turns on faster loading, the `[Memory]` options that don't change the picture, the `[PostProcess]` effects, `ShipReflections`, `D3D9Ex`, output scaling, ultrawide, anisotropic filtering, the smoother interface and full speed in the background, and leaves the other options off. All games share these settings, except that GWX uses `SunHaloStrength=3` ([profiles](#builds-per-game-profiles)).
 - **Skip startup videos** (`[Startup] SkipIntro=1`) skips the logo and intro videos.
 - **Keep running in the background** (`[System] AlwaysActive`, `BackgroundAudio`, `NoPowerThrottling`): when you switch to another window the game keeps full speed and its sound keeps playing, and Windows 11 doesn't throttle it. Keys and mouse in other windows don't reach the game.
 - **Faster loading (experimental)** (`[Loading]`): fewer loading-screen redraws, a fast multi-threaded texture compressor in place of the game's slow one, and an index for the game's object-reference lookups. Measured in GWX-KC with all three on: game start → menu 20.5 s → 7 s, menu → mission 16.9 s → 4.8 s, Museum 52 s → 16.5 s; in OneAlex Extended a heavy mission loads in ~20 s instead of ~90 s. `NoTextureCompression` keeps those textures in full 32-bit colour, which needs much more memory; use it together with `D3D9Ex` (next item). Otherwise use `FastTextureCompression`, which keeps the game's compressed texture memory: a heavy OneAlex Extended mission loads in ~17 s instead of ~40 s (see [Settings](#loading--faster-loading-all-experimental)).
@@ -90,27 +90,27 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `GameWidth` / `GameHeight` | 0 | Size the game positions dialogs with. 0 = the game resolution (`DisplayWidth`/`DisplayHeight`); −1 = off |
 | `FixEventCamera` | 1 | Fit the event camera's 3D picture into its frame |
 | `FixDialogCursor` | 1 | Put the cursor on a Yes/No box's default button using the real screen height (the game assumes 768) |
-| `NoDialogCursorWarp` | 0 | 1 = Yes/No boxes leave the cursor where it is; 0 = the game moves it onto the default button |
+| `NoDialogCursorWarp` | 1 | 1 = Yes/No boxes leave the cursor where it is; 0 = the game moves it onto the default button |
 | `ClipCursor` | 1 | Keep the mouse inside the game while it is in the foreground |
 | `DpiAware` | 1 | Declare the game DPI-aware |
 
 ### `[Display]` — rendering resolution, texture filtering and sun glare
 | Key | Default | Meaning |
 |---|---|---|
-| `OutputWidth` / `OutputHeight` | 0 | Render size at the game's aspect ratio, or `-1` for the largest size that fits the monitor. 0 = the game's size. Ultrawide uses the full monitor instead |
+| `OutputWidth` / `OutputHeight` | -1 | Render size at the game's aspect ratio, or `-1` for the largest size that fits the monitor. 0 = the game's size. Ultrawide uses the full monitor instead |
 | `Supersample` | 1 | 1 = off. 2 or 4 render at that multiple per axis, then downsample. Costs GPU time and memory |
-| `AnisotropicFiltering` | 0 | 0 or 1 = off. 2–16 upgrades linear texture minification up to the device's supported level. Point sampling and the game's magnification and mipmap filters are preserved. |
-| `UiFilter` | 0 | Bilinear filtering for fonts, menu bitmaps and menu controls. 0 = game defaults, 1 = smooth when the backbuffer exceeds the game's layout resolution, 2 = always smooth. `sh3fix.log` shows a `UiFilter:` line for each kind of texture it changed |
+| `AnisotropicFiltering` | 16 | 0 or 1 = off. 2–16 upgrades linear texture minification up to the device's supported level. Point sampling and the game's magnification and mipmap filters are preserved. |
+| `UiFilter` | 1 | Bilinear filtering for fonts, menu bitmaps and menu controls. 0 = game defaults, 1 = smooth when the backbuffer exceeds the game's layout resolution, 2 = always smooth. `sh3fix.log` shows a `UiFilter:` line for each kind of texture it changed |
 | `FixSunGlareProbe` | 1 | Remap the sun-glare probe when the real backbuffer is larger than the game's layout resolution |
 | `SunGlareCountScale` | 1 | Normalise the remapped probe's sample count so higher render resolutions keep the game's glare strength |
 | `ScaleParticles` | 1 | Keep smoke, wake foam, spray and splashes at their intended size when rendering above the game's layout resolution. The game sizes these sprites in its own pixels, so without it they shrink by the render scale (2× supersampling: half size): smoke breaks into separate puffs and spray into white specks. `sh3fix.log` shows `ScaleParticles:` lines (the program found, the scale, the device's largest point size) |
-| `ShipReflections` | 0 | 1 = hulls are mirrored in the water at normal viewing distances. In the ship files many parts only get a clear reflection when they look very large on screen. Parts whose reflection is switched off in the files (nearly all of OAE's) stay without one |
-| `SunHaloStrength` | 1 | Brightness of the glow around the sun: 1 = the game's own, 2 = twice as bright, 0 = none (up to 10). The halo takes its colour from the weather and the sun's height, so it is faint in overcast and with a low sun; 2–3 gives a clearer glow there |
+| `ShipReflections` | 1 | 1 = hulls are mirrored in the water at normal viewing distances. In the ship files many parts only get a clear reflection when they look very large on screen. Parts whose reflection is switched off in the files (nearly all of OAE's) stay without one |
+| `SunHaloStrength` | 1 | Brightness of the glow around the sun: 1 = the game's own, 2 = twice as bright, 0 = none (up to 10). The halo takes its colour from the weather and the sun's height, so it is faint in overcast and with a low sun; 2–3 gives a clearer glow there. The GWX profile uses 3 |
 
 ### `[Widescreen]` — ultrawide (experimental)
 | Key | Default | Meaning |
 |---|---|---|
-| `Enabled` | 0 | **Experimental.** Full-width 3D with a wider field of view, centred 16:9 interface. The keys below only apply when this is on |
+| `Enabled` | 1 | **Experimental.** Full-width 3D with a wider field of view, centred 16:9 interface. The keys below only apply when this is on. Stock keeps its centred 4:3 interface. On a monitor that isn't wider than the game's layout it turns itself off, and `OutputWidth`/`OutputHeight` set the render size |
 | `CorrectAspect` | 1 | Keep the 3D image's proportions (true Hor+). 0 = stretched sideways |
 | `WidenSceneEffects` | 1 | Widen effects that redraw the 3D view through a texture (GWX's water-surface effect) and the water's reflections, which otherwise appear too far from the middle of the screen |
 | `ClipInterface` | 0 | Cut interface drawing at the 16:9 edges (hides stray sprites, but also the clock and stopwatch) |
@@ -120,16 +120,16 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `HideDamageSprites` | 1 | Hide the crew/damage screen's compartment pictures drawn outside the 16:9 area and two parked zero-size crew progress bars. The bars draw normally when repositioned or resized. |
 | `FixSunHalo` | 1 | Align the sun halo and its marker with the sun |
 
-### `[PostProcess]` — effects on the 3D view (off by default)
+### `[PostProcess]` — effects on the 3D view
 Drawn before the interface, so text and instruments stay untouched. Best with `Supersample` 1 or 2.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Antialiasing` | 0 | 1 = smooth jagged edges. Much cheaper than `Supersample`, and works together with it |
-| `Sharpen` | 0 | 0 = off, 0.3 = light, 1 = strongest |
-| `AmbientOcclusion` | 0 | Contact shading: darkens corners and places where surfaces meet. 0 = off, 1 = normal, up to 2. Fades out between 200 and 600 m |
+| `Antialiasing` | 1 | 1 = smooth jagged edges. Much cheaper than `Supersample`, and works together with it |
+| `Sharpen` | 0.3 | 0 = off, 0.3 = light, 1 = strongest |
+| `AmbientOcclusion` | 1 | Contact shading: darkens corners and places where surfaces meet. 0 = off, 1 = normal, up to 2. Fades out between 200 and 600 m |
 | `AmbientOcclusionRadius` | 1.5 | How far that shading reaches, in metres (0.1–20) |
-| `SoftParticles` | 0 | Smoke, spray and foam fade out where they meet water and hulls instead of ending in a hard line. 0 = off, 0.5 = normal, up to 2 |
+| `SoftParticles` | 0.5 | Smoke, spray and foam fade out where they meet water and hulls instead of ending in a hard line. 0 = off, 0.5 = normal, up to 2 |
 
 `AmbientOcclusion` and `SoftParticles` need a graphics driver with readable depth buffers (INTZ); `sh3fix.log` says if there is none.
 
@@ -137,10 +137,10 @@ Drawn before the interface, so text and instruments stay untouched. Best with `S
 | Key | Default | Meaning |
 |---|---|---|
 | `RelayLowLevelHooks` | 1 | Run low-level keyboard/mouse hooks on a helper thread, so loading doesn't freeze the keyboard or other programs |
-| `AlwaysActive` | 0 | Optional: keep the game running at full speed while another window is in front (keyboard/mouse reading still pauses) |
+| `AlwaysActive` | 1 | Optional: keep the game running at full speed while another window is in front (keyboard/mouse reading still pauses) |
 | `BackgroundAudio` | 0 | Optional: keep the sound playing while another window is in front |
-| `NoPowerThrottling` | 0 | Optional: stop Windows 11 from throttling the game (EcoQoS) while it is in the background |
-| `D3D9Ex` | 0 | **Experimental.** 1 = use a native 9Ex device and stage uploads to default-pool textures. 2 = use lockable dynamic textures for comparison. 0 = use plain D3D9. A backend selected by `D3D9Dll` manages its own resources |
+| `NoPowerThrottling` | 1 | Optional: stop Windows 11 from throttling the game (EcoQoS) while it is in the background |
+| `D3D9Ex` | 1 | **Experimental.** 1 = use a native 9Ex device and stage uploads to default-pool textures. 2 = use lockable dynamic textures for comparison. 0 = use plain D3D9. A backend selected by `D3D9Dll` manages its own resources |
 | `FlipModel` | 0 | **Experimental**, needs `D3D9Ex=1`. 1 = present through a flip-model swap chain (`D3DSWAPEFFECT_FLIPEX`): lower input lag, synced to the monitor's refresh rate. 0 = the game's own presentation |
 | `MaxFrameLatency` | 0 | **Experimental**, needs `D3D9Ex=1`. How many frames the CPU may queue ahead of the graphics card, 1–16 (1 = lowest input lag). 0 = Direct3D's default (3) |
 | `D3D9Dll` | (empty) | **Experimental.** The Direct3D 9 runtime the game draws with, e.g. `dxvk\d3d9.dll` for DXVK in a subfolder (relative to the game folder, or a full path; never directly in the game folder as `d3d9.dll`). Empty, or a file that doesn't exist = Windows' own `d3d9.dll`. With DXVK and black bars, `Supersample=1` is raised to 2 automatically. `D3D9Ex` is ignored with it |
@@ -153,14 +153,28 @@ Drawn before the interface, so text and instruments stay untouched. Best with `S
 | `SkipIntro` | 0 | 1 skips the logo and intro videos at startup. |
 
 ### `[Loading]` — faster loading (all experimental)
-The reference file leaves all four options off. The OAE profile enables the frame limit, fast compression and fast late binding.
+All on in this experimental build, except `NoTextureCompression`, which would replace `FastTextureCompression`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `LoadScreenMaxFps` | 0 | **Experimental.** Most loading-screen frames per second, e.g. 10 (the game redraws it 50–100 times a second and waits for the graphics card each time). 0 = the game's behaviour |
-| `FastTextureCompression` | 0 | **Experimental.** 1 = compress textures to DXT with SH3Fix's own fast encoder (on several CPU threads) instead of the game's slow one, and build their smaller mip levels from the original pixels. Same memory as the game's own compression, so it works with Windows' Direct3D 9 too. 0 = the game's encoder |
+| `LoadScreenMaxFps` | 10 | **Experimental.** Most loading-screen frames per second, e.g. 10 (the game redraws it 50–100 times a second and waits for the graphics card each time). 0 = the game's behaviour |
+| `FastTextureCompression` | 1 | **Experimental.** 1 = compress textures to DXT with SH3Fix's own fast encoder (on several CPU threads) instead of the game's slow one, and build their smaller mip levels from the original pixels. Same memory as the game's own compression, so it works with Windows' Direct3D 9 too. 0 = the game's encoder |
 | `NoTextureCompression` | 0 | **Experimental.** 1 uses full 32-bit colour in place of DXT compression. Those textures take 4–8× as much memory. Native `D3D9Ex=1` or DXVK can reduce the game's address-space cost. Check `memory after load` in `sh3fix.log`. This option takes precedence over `FastTextureCompression` |
-| `FastLateBinding` | 0 | **Experimental.** 1 = answer the game's object-reference lookups during loading from an index instead of searching every object list again. 2 = check mode for bug reports (uses the game's answers, logs any difference) |
+| `FastLateBinding` | 1 | **Experimental.** 1 = answer the game's object-reference lookups during loading from an index instead of searching every object list again. 2 = check mode for bug reports (uses the game's answers, logs any difference) |
+| `FastMeshOptimizer` | 1 | **Experimental.** A faster copy of the game's mesh ordering step, with the same result. 2 = check mode |
+| `FastLoaderLookup` | 1 | **Experimental.** Answer the model loader's "does this object already exist?" lookups from an index. 2 = check mode |
+| `FastVertexWeld` | 1 | **Experimental.** A faster copy of the game's vertex merging, with the same result. 2 = check mode |
+| `SkipLoadingFrameDraw` | 1 | **Experimental.** Loading-screen frames that `LoadScreenMaxFps` would not show are not drawn either |
+| `FastTextureUpload` | 1 | **Experimental.** Faster copies of the game's TGA decoder and pixel copy, with the same result |
+
+### `[Memory]` — memory use (all experimental)
+| Key | Default | Meaning |
+|---|---|---|
+| `Owners` | 0 | Diagnostic: after each load and at exit, `sh3fix.log` lists who reserved the game's private memory |
+| `MeshData` | 0 | Diagnostic: after each load, `sh3fix.log` shows how much memory the models' CPU-side data takes |
+| `LowFragmentationHeap` | 1 | Switch the game's memory heaps to Windows' low-fragmentation heap |
+| `CompressPlainTextures` | 0 | Store mipmapped 16-bit textures (3D objects, terrain) as DXT1: a quarter of the graphics memory, slightly blockier |
+| `ShareDuplicateTextures` | 1 | Mipmapped textures with identical contents share one copy in graphics memory. Needs `D3D9Ex=1` |
 
 ### `[Resolution]` and `[LoadScreens]` — game resolution (replaces SH3 Enhancer's `d3d9.ini`)
 | Key | Default | Meaning |
@@ -214,9 +228,9 @@ Each game's settings are a profile in `profiles\<name>.ini`: a header comment (i
 
 | Profile | Game | Differs from the reference settings |
 |---|---|---|
-| `oae` | OneAlex Extended | `OutputWidth`/`OutputHeight=-1`, `D3D9Ex=1`, `LoadScreenMaxFps=10`, `FastTextureCompression=1`, `FastLateBinding=1` (the values tested in OAE) |
-| `gwx` | GWX | nothing (display fixes only) |
-| `stock` | Stock Silent Hunter 3 | Preserves 1024×768 and the 4:3 layout. Disables the Enhancer-style loading-screen refit and mod-specific event camera adjustment. Startup videos play with the default `SkipIntro=0`. |
+| `oae` | OneAlex Extended | nothing |
+| `gwx` | GWX | `SunHaloStrength=3` |
+| `stock` | Stock Silent Hunter 3 | Preserves the 1024×768 interface layout. Disables the Enhancer-style loading-screen refit and mod-specific event camera adjustment. Startup videos play with the default `SkipIntro=0`. |
 
 ## Running the tests
 

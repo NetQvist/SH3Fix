@@ -52,12 +52,18 @@ if ($LASTEXITCODE -ne 0) { throw "SH3Fix dev build failed" }
 $failed = 0
 # Profile settings: merged over the reference sh3fix.ini, header replaced
 $profiles = @{
-    oae  = @{ Must = @("for OneAlex Extended","D3D9Ex=1", "OutputWidth=-1", "OutputHeight=-1", "LoadScreenMaxFps=10",
-                       "FastTextureCompression=1", "FastLateBinding=1") }
-    gwx  = @{ Must = @("for GWX", "D3D9Ex=0", "OutputWidth=0", "FastLateBinding=0") }
+    oae  = @{ Must = @("for OneAlex Extended", "SunHaloStrength=1") }
+    gwx  = @{ Must = @("for GWX", "SunHaloStrength=3") }
     stock = @{ Must = @("for stock Silent Hunter 3", "DisplayWidth=0", "DisplayHeight=0", "GameWidth=-1", "GameHeight=-1",
-                       "FixEventCamera=0", "SkipIntro=0", "D3D9Ex=0", "OutputWidth=0", "FastLateBinding=0") }
+                       "FixEventCamera=0", "SunHaloStrength=1") }
 }
+# The same in every profile of the experimental build (and [Widescreen] Enabled=1, checked below)
+$everywhere = @("AnisotropicFiltering=16", "UiFilter=1", "NoDialogCursorWarp=1", "AlwaysActive=1", "BackgroundAudio=0",
+                "NoPowerThrottling=1", "SkipIntro=0", "Supersample=1",
+"OutputWidth=-1", "OutputHeight=-1", "D3D9Ex=1","LoadScreenMaxFps=10", "FastTextureCompression=1", "NoTextureCompression=0", "FastLateBinding=1", "FastMeshOptimizer=1",
+                "FastLoaderLookup=1", "FastVertexWeld=1", "SkipLoadingFrameDraw=1", "FastTextureUpload=1", "ShipReflections=1",
+                "Antialiasing=1", "Sharpen=0.3", "AmbientOcclusion=1", "SoftParticles=0.5", "Owners=0", "MeshData=0",
+                "LowFragmentationHeap=1", "CompressPlainTextures=0", "ShareDuplicateTextures=1")
 foreach ($f in @("README.txt", "CHECKLIST.txt")) {
     if (-not (Test-Path "$src\out\oae\$f")) { Write-Host "FAIL profile oae: no $f in the build output"; $failed++ }
     if (Test-Path "$src\out\gwx\$f") { Write-Host "FAIL profile gwx: OAE's $f in the build output"; $failed++ }
@@ -65,7 +71,8 @@ foreach ($f in @("README.txt", "CHECKLIST.txt")) {
 }
 foreach ($p in $profiles.Keys) {
     $ini = Get-Content -Raw "$src\out\$p\sh3fix.ini"
-    foreach ($must in $profiles[$p].Must) { if (-not $ini.Contains($must)) { Write-Host "FAIL profile ${p}: sh3fix.ini lacks '$must'"; $failed++ } }
+    foreach ($must in $profiles[$p].Must + $everywhere) { if (-not $ini.Contains("$must")) { Write-Host "FAIL profile ${p}: sh3fix.ini lacks '$must'"; $failed++ } }
+    if ($ini -notmatch "(?ms)^\[Widescreen\][^\[]*?^Enabled=1\r?$") { Write-Host "FAIL profile ${p}: [Widescreen] is not on"; $failed++ }
     foreach ($not in @("the reference file", "TestExFallback")) { if ($ini.Contains($not)) { Write-Host "FAIL profile ${p}: sh3fix.ini has '$not'"; $failed++ } }
 }
 foreach ($p in @($profiles.Keys) + @("dev")) {

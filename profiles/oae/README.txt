@@ -34,7 +34,7 @@ your desktop's keyboard shortcut settings while you play.
 
 Optional settings
 -----------------
-Both are off in this build's sh3fix.ini; turn them on to try them (see "Optional C" in CHECKLIST.txt):
+The first is on in this build's sh3fix.ini, the second off (see "Optional C" in CHECKLIST.txt):
 - [Display] AnisotropicFiltering=16: sharper textures where you look along a surface at a shallow angle (the sea
   towards the horizon, the deck, a quay). 16 asks for up to 16x; your graphics card's own maximum applies. 0 is off.
 - [Startup] SkipIntro=1: skips the logo and intro videos at start-up. 0 plays them.

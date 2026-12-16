@@ -73,9 +73,13 @@ static void ws_enter(D3DPRESENT_PARAMETERS *p, UINT *vw, UINT *vh) {
     *vw = p->BackBufferWidth; *vh = p->BackBufferHeight;
     LONG mw = g_mon.right - g_mon.left, mh = g_mon.bottom - g_mon.top;
     LONG ow = (LONG)*vw, oh = (LONG)*vh;
-    if (cfg.widescreen) {
-        if ((float)mw / mh > (float)*vw / *vh + 0.01f) { ow = mw; oh = mh; }
-    } else if (cfg.out_w < 0 || cfg.out_h < 0) {
+    /* Nothing to widen: behave as with [Widescreen] Enabled=0, so OutputWidth/Height count (they are ignored with it on) */
+    if (cfg.widescreen && !((float)mw / mh > (float)*vw / *vh + 0.01f)) {
+        cfg.widescreen = 0;
+        slog("widescreen: the monitor (%ldx%ld) is not wider than the game's %ux%u, off; OutputWidth/OutputHeight apply", mw, mh, *vw, *vh);
+    }
+    if (cfg.widescreen) { ow = mw; oh = mh; }
+    else if (cfg.out_w < 0 || cfg.out_h < 0) {
         if ((LONGLONG)mw * *vh > (LONGLONG)mh * *vw) { oh = mh; ow = (LONG)((LONGLONG)mh * *vw / *vh); }
         else { ow = mw; oh = (LONG)((LONGLONG)mw * *vh / *vw); }
     } else if (cfg.out_w > 0 && cfg.out_h > 0) { ow = cfg.out_w; oh = cfg.out_h; }

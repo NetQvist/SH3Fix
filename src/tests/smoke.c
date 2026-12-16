@@ -5,7 +5,8 @@
 // wrong vtable indices, hooks not enabled, crashes in DllMain.
 // Usage: smoke.exe <path to d3d9.dll> <plain|scaled|ws|aniso|stock> [expected real width height]
 //   The test folder's sh3fix.ini must set Borderless=0 (the window stays hidden).
-//   plain: real backbuffer = game size (1920x1080); scaled: the given size; ws: the primary monitor if wider than 16:9.
+//   plain: real backbuffer = game size (1920x1080); scaled: the given size; ws: the primary monitor if wider than 16:9;
+//   stock: the primary monitor if wider than 4:3 (the stock profile: 1024x768 layout, widescreen and filtering on).
 // Image base 0x01000000 (see run_tests.ps1): the plugin's fixed sh3.exe addresses must not point into this exe.
 #include <windows.h>
 #include <d3d9.h>
@@ -320,11 +321,11 @@ int main(int argc, char **argv) {
     UINT gw = stock ? 1024 : 1920, gh = stock ? 768 : 1080;
     UINT ew = gw, eh = gh;
     if (!strcmp(mode, "scaled") && argc >= 5) { ew = (UINT)atoi(argv[3]); eh = (UINT)atoi(argv[4]); }
-    if (!strcmp(mode, "ws")) {   /* the DLL made the process DPI aware, so these are physical pixels */
+    if (stock || !strcmp(mode, "ws")) {   /* the DLL made the process DPI aware, so these are physical pixels */
         POINT o = {0, 0}; MONITORINFO mi = {sizeof mi};
         GetMonitorInfoA(MonitorFromPoint(o, MONITOR_DEFAULTTOPRIMARY), &mi);
         UINT mw = mi.rcMonitor.right - mi.rcMonitor.left, mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
-        if ((float)mw / mh > 1920.0f / 1080.0f + 0.01f) { ew = mw; eh = mh; }
+        if ((float)mw / mh > (float)gw / gh + 0.01f) { ew = mw; eh = mh; }
         printf("monitor %ux%u\n", mw, mh);
     }
 
@@ -344,7 +345,7 @@ int main(int argc, char **argv) {
     RECT cr; GetClientRect(w, &cr);   /* from the "game exe" (this exe): the game's size */
     CHECK(cr.right == (LONG)gw && cr.bottom == (LONG)gh, "GetClientRect from exe %ldx%ld", cr.right, cr.bottom);
     printf("device %s\n", is_ex(dev) ? "9Ex" : "plain");
-    check_anisotropy(dev, !strcmp(mode, "aniso"));
+    check_anisotropy(dev, stock || !strcmp(mode, "aniso"));
     managed(dev, 1);
     frame(dev, gw, gh, ew, eh, stock);
     if (getenv("SMOKE_SHOW")) show_check(dev, w, rw, rh);
@@ -355,7 +356,7 @@ int main(int argc, char **argv) {
     CHECK(pp.BackBufferWidth == gw && pp.BackBufferHeight == gh, "after Reset game sees %ux%u", pp.BackBufferWidth, pp.BackBufferHeight);
     bb_size(dev, &rw, &rh);
     CHECK(rw == ew && rh == eh, "after Reset real backbuffer %ux%u", rw, rh);
-    check_anisotropy(dev, !strcmp(mode, "aniso"));
+    check_anisotropy(dev, stock || !strcmp(mode, "aniso"));
     managed(dev, 0);
     frame(dev, gw, gh, ew, eh, stock);
 

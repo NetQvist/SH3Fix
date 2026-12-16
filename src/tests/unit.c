@@ -1016,11 +1016,22 @@ TEST(t_ws_enter_leave) {
     ws_leave(&p, vw, vh, S_OK);
     CHECK_I(p.BackBufferWidth, 1920); CHECK_I(g_realW, 3440); CHECK_I(g_realH, 1440);
     g_realW = g_realH = 0;
-    SetRect(&g_mon, 0, 0, 1920, 1080);           /* 16:9 monitor: widescreen changes nothing */
+    SetRect(&g_mon, 0, 0, 1920, 1080);           /* 16:9 monitor: widescreen changes nothing and turns itself off */
     ws_enter(&p, &vw, &vh);
-    CHECK_I(p.BackBufferWidth, 1920);
+    CHECK_I(p.BackBufferWidth, 1920); CHECK_I(cfg.widescreen, 0);
     ws_leave(&p, vw, vh, S_OK);
     CHECK_I(g_realW, 0);
+    SetRect(&g_mon, 0, 0, 2560, 1440);           /* bigger 16:9 monitor: OutputWidth/Height=-1 count although it was on */
+    cfg.widescreen = 1; cfg.out_w = -1; cfg.out_h = -1;
+    ws_enter(&p, &vw, &vh);
+    CHECK_I(p.BackBufferWidth, 2560); CHECK_I(p.BackBufferHeight, 1440); CHECK_I(cfg.widescreen, 0);
+    ws_leave(&p, vw, vh, E_FAIL);
+    p.BackBufferWidth = 1024; p.BackBufferHeight = 768;   /* stock's 4:3 layout on it: widened */
+    cfg.widescreen = 1;
+    ws_enter(&p, &vw, &vh);
+    CHECK_I(p.BackBufferWidth, 2560); CHECK_I(p.BackBufferHeight, 1440); CHECK_I(cfg.widescreen, 1);
+    ws_leave(&p, vw, vh, E_FAIL);
+    p.BackBufferWidth = 1920; p.BackBufferHeight = 1080;
     SetRect(&g_mon, 0, 0, 3440, 1440);
     cfg.widescreen = 0; cfg.out_w = -1; cfg.out_h = -1;    /* largest 16:9 that fits */
     ws_enter(&p, &vw, &vh);
