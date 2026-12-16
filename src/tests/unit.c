@@ -601,6 +601,8 @@ TEST(t_log_memory) {
     CHECK(ftell(g_log) > before + 40);          /* one line with the numbers was written */
 }
 
+static int rLoadUpd;
+static BYTE __fastcall rec_LoadUpd(void *self, void *edx) { (void)self; (void)edx; rLoadUpd++; return 7; }
 TEST(t_loading) {
     /* stack scan */
     UINT_PTR st[6] = {1, 2, SH3_LOADSCREEN_CALL2 + 6, 4, 5, 6};
@@ -617,6 +619,26 @@ TEST(t_loading) {
     CHECK_I(loading_skip_at(0, t0 + f / 10 + 1), 0);   /* a game frame ends the run */
     CHECK_I(g_ldShown, 0); CHECK_I(g_ldSkipped, 0);
     CHECK_I(loading_skip_at(1, t0 - 5), 0);            /* clock went backwards: show */
+    /* SkipLoadingFrameDraw: an update is run only when its frame would be shown */
+    g_ldLast = 0;
+    CHECK_I(loading_frame_due_at(t0), 1);              /* nothing shown yet */
+    g_ldLast = t0;
+    CHECK_I(loading_frame_due_at(t0 + f / 20), 0);
+    CHECK_I(loading_frame_due_at(t0 + f / 10), 1);
+    CHECK_I(loading_frame_due_at(t0 - 5), 1);
+    cfg.ld_max_fps = 0; CHECK_I(loading_frame_due_at(t0 + 1), 1); cfg.ld_max_fps = 10;
+    {
+        LARGE_INTEGER nw; QueryPerformanceCounter(&nw);
+        SET_ORIG(o_LoadUpdA, rec_LoadUpd); SET_ORIG(o_LoadUpdB, rec_LoadUpd);
+        rLoadUpd = 0; g_ldNotDrawn = 0;
+        g_ldLast = nw.QuadPart;                         /* just shown: the next updates are not run */
+        CHECK_I(h_LoadUpdA(NULL, NULL), 1); CHECK_I(h_LoadUpdB(NULL, NULL), 1);
+        CHECK_I(rLoadUpd, 0); CHECK_I(g_ldNotDrawn, 2);
+        g_ldLast = nw.QuadPart - f;                     /* a second ago: run */
+        CHECK_I(h_LoadUpdA(NULL, NULL), 7); CHECK_I(h_LoadUpdB(NULL, NULL), 7);
+        CHECK_I(rLoadUpd, 2);
+        g_ldNotDrawn = 0; g_ldLast = 0;
+    }
     /* the call sites are not in this exe: the limit switches itself off */
     CHECK_I(loading_skip_present(), 0); CHECK_I(g_ldCheck, 0);
     /* through Present: a loading-screen return address on the stack (in this frame, above Present's) */
@@ -1923,11 +1945,12 @@ TEST(t_d3d9ex_table) {
 
 static LONG CALLBACK test_crash(EXCEPTION_POINTERS *e) {
     if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
-    printf("CRASH in [%s] at %p (address %p); symbolize with llvm-symbolizer --obj=unit.exe\n", g_test,
-           e->ExceptionRecord->ExceptionAddress, (void *)e->ExceptionRecord->ExceptionInformation[1]);
+    printf("CRASH in [%s] at %p (address %p, unit.exe at %p); symbolize with llvm-symbolizer --obj=unit.exe\n", g_test,
+           e->ExceptionRecord->ExceptionAddress, (void *)e->ExceptionRecord->ExceptionInformation[1], (void *)GetModuleHandleA(NULL));
     ExitProcess(3);
 }
 #include "dxt_tests.h"
+#include "loadfast_tests.h"
 
 int main(int argc, char **argv) {
     g_verbose = argc > 1 && !strcmp(argv[1], "-v");
@@ -1980,6 +2003,12 @@ int main(int argc, char **argv) {
     RUN(t_dxt_threads);
     RUN(t_dxt_convert_and_box);
     RUN(t_dxt_hooks);
+    RUN(t_loader_lookup);
+    RUN(t_loadfast_vc_opt);
+    RUN(t_loadfast_weld);
+    RUN(t_loadfast_vc_stub);
+    RUN(t_loadfast_tga_rle);
+    RUN(t_loadfast_pixels);
     RUN(t_focus);
     RUN(t_clip_follows_foreground);
     RUN(t_clip_events);

@@ -228,6 +228,11 @@ void load_config(HINSTANCE self) {
     cfg.ld_no_tex_compression = I("Loading", "NoTextureCompression", 0);
     cfg.ld_fast_binding = I("Loading", "FastLateBinding", 1);
     cfg.ld_fast_dxt = I("Loading", "FastTextureCompression", 1);
+    cfg.ld_fast_mesh = I("Loading", "FastMeshOptimizer", 1);
+    cfg.ld_fast_upload = I("Loading", "FastTextureUpload", 1);
+    cfg.ld_fast_loader = I("Loading", "FastLoaderLookup", 1);
+    cfg.ld_fast_weld = I("Loading", "FastVertexWeld", 1);
+    cfg.ld_skip_frame_draw = I("Loading", "SkipLoadingFrameDraw", 0);
     /* Without any setting: 1920x1080 (GWX-KC and OAE lay out their interface for it) */
     cfg.disp_w = I("Resolution", "DisplayWidth", 1920);
     cfg.disp_h = I("Resolution", "DisplayHeight", 1080);
@@ -277,8 +282,9 @@ static void log_config(void) {
     slog("screenshot=%d sound=%d winshifts=%d folder=%s", cfg.shot_enabled, cfg.shot_sound, cfg.shot_winshifts, cfg.shot_folder);
     slog("skipIntro=%d anisotropicFiltering=%d uiFilter=%d scaleParticles=%d", cfg.skip_intro, cfg.anisotropic_filtering,
          cfg.ui_filter, cfg.scale_particles);
-    slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d", cfg.ld_max_fps,
-         cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding);
+    slog("loadScreenMaxFps=%d noTextureCompression=%d fastTextureCompression=%d fastLateBinding=%d fastMeshOptimizer=%d fastTextureUpload=%d fastLoaderLookup=%d fastVertexWeld=%d skipLoadingFrameDraw=%d",
+         cfg.ld_max_fps, cfg.ld_no_tex_compression, cfg.ld_fast_dxt, cfg.ld_fast_binding, cfg.ld_fast_mesh, cfg.ld_fast_upload,
+         cfg.ld_fast_loader, cfg.ld_fast_weld, cfg.ld_skip_frame_draw);
     slog("backbuffer size %dx%d fixEventCamera=%d fixDialogCursor=%d noDialogCursorWarp=%d sunHaloStrength=%.2f monitor=%s", cfg.disp_w, cfg.disp_h,
          cfg.fix_event_camera, cfg.fix_dialog_cursor, cfg.no_dialog_warp, cfg.sun_halo_strength, cfg.monitor);
     slog("loading-screen refit %s: tx=%.4f ty=%.4f sx=%.4f sy=%.4f maxscale=%d", cfg.ls_enabled ? "on" : "off",

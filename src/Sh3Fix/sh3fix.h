@@ -16,6 +16,7 @@
 //   uifilter.c   UiFilter: linear filtering for fonts and menu bitmaps when the interface is scaled
 //   screenshot.c Print Screen: the shown frame saved as a PNG (WIC on a worker thread) in [Screenshot] Folder, a tick
 //   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
+//   loadfast.c   faster Kernel loading code with identical results: vertex-cache optimiser, TGA RLE reader, pixel writer
 //   proxy.c      Direct3DCreate9 export, runtime selection, build/profile string
 // Game addresses and object layouts used here are documented in docs/sh3fix.md, docs/display.md and docs/binaries/.
 #ifndef SH3FIX_H
@@ -62,6 +63,10 @@ typedef struct {
     int disp_w, disp_h;
     /* [Loading] */
     int ld_max_fps, ld_no_tex_compression, ld_fast_binding, ld_fast_dxt;
+    int ld_fast_mesh, ld_fast_upload;         /* FastMeshOptimizer (2 = check mode), FastTextureUpload (loadfast.c) */
+    int ld_fast_loader;                       /* FastLoaderLookup: index for the model loader's FindByID (2 = check mode) */
+    int ld_fast_weld;                         /* FastVertexWeld: CreateDrawList's vertex welding (loadfast.c, 2 = check mode) */
+    int ld_skip_frame_draw;                   /* SkipLoadingFrameDraw: skipped loading-screen frames not drawn either */
     /* [LoadScreens] */
     int ls_enabled, ls_maxscale;
     float ls_tx, ls_ty, ls_sx, ls_sy;
@@ -274,4 +279,7 @@ BYTE *dxt_to_bgra(const BYTE *src, D3DFORMAT fmt, int pitch, int x0, int y0, int
 void dxt_box_half(const BYTE *src, int w, int h, BYTE *dst, int *w2, int *h2);
 void loading_binding_report(void);
 void install_loading_hooks(void);
+/* loadfast.c */
+void install_loadfast_hooks(void);
+void loadfast_report(void);
 #endif
