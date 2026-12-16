@@ -123,11 +123,13 @@ static void pt_log_scale(float scale) {
 }
 
 static HRESULT WINAPI h_CreateVertexShader(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVertexShader9 **out) {
-    HRESULT hr = o_CreateVertexShader(dev, fn, out);
+    int replaced;
+    HRESULT hr = shaders_create_vs(dev, fn, out, &replaced);   /* [Shaders]: maybe a file's shader (shaders.c) */
     if (dev == g_dev && SUCCEEDED(hr) && out && *out && pt_is_particle_shader(fn) && g_ptShaderCount < PT_MAX_SHADERS) {
         g_ptShaders[g_ptShaderCount++] = *out;
         slog("ScaleParticles: particle vertex program recognised (%p, %d so far)", (void *)*out, g_ptShaderCount);
-        soft_program_created(dev, fn, *out);
+        if (!replaced) soft_program_created(dev, fn, *out);
+        else if (cfg.pp_soft > 0.0f) slog("SoftParticles: not used, the particle program comes from the [Shaders] folder");
     }
     return hr;
 }
@@ -200,7 +202,7 @@ void particles_device_reset(IDirect3DDevice9 *dev) {
 void particles_hook_device(void **vt) {
     if (!cfg.scale_particles) {
         slog("ScaleParticles: off");
-        if (cfg.pp_soft > 0.0f) MH_CreateHook(vt[91], (void *)h_CreateVertexShader, (void **)&o_CreateVertexShader);
+        if (cfg.pp_soft > 0.0f || shaders_on()) MH_CreateHook(vt[91], (void *)h_CreateVertexShader, (void **)&o_CreateVertexShader);
         return;
     }
     MH_STATUS a = MH_CreateHook(vt[91], (void *)h_CreateVertexShader, (void **)&o_CreateVertexShader);

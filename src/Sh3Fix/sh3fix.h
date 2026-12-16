@@ -10,6 +10,7 @@
 //   particles.c  ScaleParticles: particle point sprites sized for the real backbuffer
 //   post.c       [PostProcess]: edge smoothing, sharpening, contact shading; readable depth buffer
 //   softpart.c   SoftParticles: smoke and spray fade where they meet water and hulls
+//   shaders.c    [Shaders]: the game's shaders replaced by files from a folder, and written out as assembly
 //   gamesize.c   game object size, menu layout file, event camera view, centred message box
 //   loadscreen.c loading-screen refit
 //   loading.c    faster loading: loading-screen frame limit, no CPU texture compression, fast DXT, fast late binding
@@ -47,6 +48,9 @@ typedef struct {
     float pp_sharpen;                         /* Sharpen: 0..1 */
     float pp_ao, pp_ao_radius;                /* AmbientOcclusion: strength 0..2; AmbientOcclusionRadius: metres */
     float pp_soft;                            /* SoftParticles: fade distance as a share of the sprite's size, 0..2 */
+    /* [Shaders] (shaders.c) */
+    int cs_custom, cs_dump;                   /* Custom: replacements from Folder; Dump: write the game's shaders there */
+    char cs_folder[MAX_PATH];                 /* Folder, resolved to a full path */
     /* [Widescreen] */
     int widescreen, correct_aspect, widen_scene_effects, clip_interface, widen_overlays, slideouts_to_edge, parked_to_edge;
     int hide_damage_sprites, fix_sun_halo;
@@ -216,6 +220,7 @@ void wide_cam_set(void *cam, float k);
 int is_pillar(void *cam);
 void ws_map_viewport(const D3DVIEWPORT9 *v, D3DVIEWPORT9 *o);
 void install_widescreen_hooks(void);
+void install_camera_hook(void);
 void reflection_hook(void);
 /* interface.c */
 void ui_enter(void);
@@ -251,6 +256,13 @@ void soft_program_created(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVerte
 void soft_hook_device(void **vt);
 void soft_device_gone(void);
 void soft_report(void);
+/* shaders.c */
+int shaders_on(void);
+void shaders_hook_device(void **vt);
+void shaders_camera(const void *cam);         /* widescreen.c: a camera became active */
+HRESULT shaders_create_vs(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVertexShader9 **out, int *replaced);
+HRESULT shaders_create_own_ps(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DPixelShader9 **out);
+void shaders_report(void);
 /* gamesize.c */
 void install_game_size_hooks(void);
 const char *menu_path(void);

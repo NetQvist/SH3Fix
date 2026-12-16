@@ -252,6 +252,17 @@ void load_config(HINSTANCE self) {
     cfg.pp_ao = ini_range("PostProcess", "AmbientOcclusion", 0.0f, 0.0f, 2.0f, ini);
     cfg.pp_ao_radius = ini_range("PostProcess", "AmbientOcclusionRadius", 1.5f, 0.1f, 20.0f, ini);
     cfg.pp_soft = ini_range("PostProcess", "SoftParticles", 0.0f, 0.0f, 2.0f, ini);
+    cfg.cs_custom = GetPrivateProfileIntA("Shaders", "Custom", 0, ini) ? 1 : 0;
+    cfg.cs_dump = GetPrivateProfileIntA("Shaders", "Dump", 0, ini) ? 1 : 0;
+    char dir[MAX_PATH], full[MAX_PATH];                                  /* relative to SH3Fix's folder */
+    GetPrivateProfileStringA("Shaders", "Folder", "Shaders", dir, sizeof dir, ini);
+    if (dir[0] == '\\' || dir[0] == '/' || (dir[0] && dir[1] == ':')) lstrcpynA(full, dir, sizeof full);
+    else {
+        path_next_to(self, "", full);
+        if (lstrlenA(full) + lstrlenA(dir) >= MAX_PATH - 48) lstrcpyA(dir, "Shaders");   /* room for the file names */
+        lstrcatA(full, dir);
+    }
+    lstrcpynA(cfg.cs_folder, full, sizeof cfg.cs_folder);
 }
 
 static void log_config(void) {
@@ -517,7 +528,7 @@ void install_game_code_hooks(void) {
     if (cfg.widescreen && g_kernel) {
         install_widescreen_hooks();
         install_interface_hooks();
-    }
+    } else if (cfg.cs_custom && g_kernel) install_camera_hook();
     slog("hooks enabled: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
 }
 
@@ -535,6 +546,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
         ui_filter_report();
         particles_report();
         post_report();
+        shaders_report();
         slog("sh3fix unloading");
         fclose(g_log); g_log = NULL;
     }

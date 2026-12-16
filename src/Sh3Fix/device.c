@@ -607,6 +607,7 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
                 sun_hook_device(vt);
                 particles_hook_device(vt);
                 soft_hook_device(vt);
+                shaders_hook_device(vt);
                 reflection_hook();
                 slog("  device hooks: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
             }

@@ -46,7 +46,7 @@ float wide_cam_k(void *cam) { for (int i = 0; i < g_nwide; i++) if (g_wide[i].ca
 
 void *g_curCam;
 static void (__thiscall *o_SetActive)(void *);
-static void __fastcall h_SetActive(void *self, void *edx) { (void)edx; g_curCam = self; o_SetActive(self); g_curCam = NULL; }
+static void __fastcall h_SetActive(void *self, void *edx) { (void)edx; g_curCam = self; o_SetActive(self); g_curCam = NULL; shaders_camera(self); }
 
 /* Scene render target: while a screen effect runs (GWX: the waterline effect in free camera), sh3.exe!0x004d90f0
    renders the main view into the 1024x1024 texture "GameRenderTarget" (Kernel sCamera::SetRenderTarget swaps
@@ -221,6 +221,11 @@ void install_widescreen_hooks(void) {
     slog("widescreen: sCamera::SetParameters hook %s",
          MH_StatusToString(hook_export(k, "?SetParameters@sCamera@@QAEXMMMMMMMMMM@Z", (void *)h_SetParametersStub, &o_SetParameters)));
     if (cfg.widen_scene_effects) hook_scene_effects(k);
+    install_camera_hook();
+}
+
+/* Also without widescreen when [Shaders] replacements want the sun (shaders.c). */
+void install_camera_hook(void) {
     slog("widescreen: sCamera::SetActive hook %s",
-         MH_StatusToString(hook_export(k, "?SetActive@sCamera@@UAEXXZ", (void *)h_SetActive, &o_SetActive)));
+         MH_StatusToString(hook_export((HMODULE)g_kernel, "?SetActive@sCamera@@UAEXXZ", (void *)h_SetActive, &o_SetActive)));
 }

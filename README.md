@@ -133,6 +133,23 @@ Drawn before the interface, so text and instruments stay untouched. Best with `S
 
 `AmbientOcclusion` and `SoftParticles` need a graphics driver with readable depth buffers (INTZ); `sh3fix.log` says if there is none.
 
+### `[Shaders]` — custom shaders (off by default)
+**Better water:** copy the build's `Shaders` folder into the game folder and set `Custom=1`. It replaces the sea surface in GWX and OAE: ripples as steep as a real sea's for the wind, sunlight glittering on the waves, no crawling in the distance, reflections drawn out towards the viewer, and more varied foam. The water's colours, wind and fog stay the game's. The numbers at the top of `Shaders\water.h` adjust it; restart the game after a change.
+
+For shader authors: the game has about a dozen small shaders of its own (clouds, ship wake, particles, water); SH3Fix can use your files in their place.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Custom` | 0 | 1 = use the replacement files in `Folder` |
+| `Dump` | 0 | 1 = write each shader the game loads to `Folder\dump` as assembly text |
+| `Folder` | `Shaders` | Relative to the game folder, or a full path |
+
+1. Start the game once with `Dump=1` and load a mission. Every shader is written as `vs_<hash>.asm` (vertex) or `ps_<hash>.asm` (pixel), and listed in `sh3fix.log`.
+2. Put the replacement in `Folder` itself (not in `dump`) under the same name: `.hlsl` (entry point `main`, compiled for `vs_2_0`/`ps_2_0`, or for the model in a line such as `// target: ps_2_b` near the top), `.asm`, or compiled `.cso`.
+3. Set `Custom=1` and restart the game. Files are read once, when the game creates the shader.
+
+The game keeps setting the original's constants, textures and vertex data, so read them from the same registers (`float4 tint : register(c0);`); the dump shows which ones are used. With `Custom=1` SH3Fix adds the sun for pixel shaders: `c20` is the direction to it (world space, `w` = 0 until it is known) and `c21` its light, dimmed in weather where the game's sea shines less. A file with an error is skipped and the game's shader used: `sh3fix.log` has the compiler's message. Shader model 3 needs both the vertex and the pixel shader of a draw to use it. With a replaced particle program, `SoftParticles` has no effect. The compiler is Windows' own `d3dcompiler_47.dll`.
+
 ### `[System]` — input and background behaviour
 | Key | Default | Meaning |
 |---|---|---|

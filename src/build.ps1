@@ -73,6 +73,10 @@ foreach ($p in $Profile) {
             Copy-Item -LiteralPath $x.FullName -Destination $out
         }
     }
+    # Replacement shaders, used only with [Shaders] Custom=1
+    $shaders = Join-Path $out "Shaders"
+    New-Item -ItemType Directory -Force $shaders | Out-Null
+    Copy-Item -Path (Join-Path (Split-Path $PSScriptRoot -Parent) "shaders\water\*") -Destination $shaders
     # Keep an upgraded package from loading both versions of SH3Fix.
     $old = Join-Path $out "sh3fix.act"
     if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old }

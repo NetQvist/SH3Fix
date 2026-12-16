@@ -70,6 +70,7 @@ foreach ($p in $profiles.Keys) {
 }
 foreach ($p in @($profiles.Keys) + @("dev")) {
     if (-not (Test-Path "$src\out\$p\d3d9.dll" -PathType Leaf)) { Write-Host "FAIL profile ${p}: no d3d9.dll"; $failed++ }
+    if (@(Get-ChildItem "$src\out\$p\Shaders" -Filter "*.hlsl" -ErrorAction SilentlyContinue).Count -ne 4 -or -not (Test-Path "$src\out\$p\Shaders\water.h")) { Write-Host "FAIL profile ${p}: the water shaders are not in the build output"; $failed++ }
     if (Test-Path "$src\out\$p\sh3fix.act") { Write-Host "FAIL profile ${p}: obsolete sh3fix.act"; $failed++ }
 }
 # unit tests run in an empty folder (they create and delete files in the current directory)
@@ -109,6 +110,10 @@ $configs = @(
        Must = @("readable depth buffer (INTZ)", "SoftParticles: DrawPrimitive hook MH_OK", "PostProcess: main view sh3.exe!0x004d90f0") },
     @{ Name = "postex"; Args = @("plain");               Ini = "[Display]`r`nBorderless=0`r`n[System]`r`nD3D9Ex=1`r`n[PostProcess]`r`nAmbientOcclusion=1`r`nSoftParticles=0.5`r`n";
        Must = @("is a 9Ex device", "readable depth buffer (INTZ)") },
+    # [Shaders]: hooks in, and SH3Fix's own pixel shaders (soft particles, passes) unaffected by them
+    @{ Name = "shaders"; Args = @("plain");              Ini = "[Display]`r`nBorderless=0`r`nScaleParticles=0`r`n[Shaders]`r`nCustom=1`r`nDump=1`r`n[PostProcess]`r`nAntialiasing=1`r`n";
+       Must = @("Shaders: custom=1 dump=1 folder $out\smoke_shaders\Shaders (not there), CreatePixelShader hook MH_OK",
+                "of the game's shaders seen, 0 replaced") },
     # [System] FlipModel + MaxFrameLatency on the 9Ex device: frames go through an additional FLIPEX swap chain
     @{ Name = "flip";   Args = @("scaled", 3840, 2160);  Ini = "[Display]`r`nBorderless=0`r`nOutputWidth=1920`r`nOutputHeight=1080`r`nSupersample=2`r`n[System]`r`nD3D9Ex=1`r`nFlipModel=1`r`nMaxFrameLatency=1`r`n";
        Must = @("flipModel=1 maxFrameLatency=1", "is a 9Ex device", "flip model: swap chain ", "2 buffers, synced to the refresh rate", "MaxFrameLatency: 3 -> 1 (0x0)");

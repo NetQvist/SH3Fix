@@ -1596,6 +1596,8 @@ TEST(t_config_defaults) {
     CHECK_I(cfg.debug_log, 0);
     CHECK_F(cfg.sun_halo_strength, 1.0f);
     CHECK_I(cfg.pp_aa, 0); CHECK_F(cfg.pp_sharpen, 0); CHECK_F(cfg.pp_ao, 0); CHECK_F(cfg.pp_ao_radius, 1.5f); CHECK_F(cfg.pp_soft, 0);
+    CHECK_I(cfg.cs_custom, 0); CHECK_I(cfg.cs_dump, 0);
+    CHECK(strlen(cfg.cs_folder) >= 7 && !strcmp(cfg.cs_folder + strlen(cfg.cs_folder) - 7, "Shaders"));
     CHECK(!strcmp(cfg.monitor, "0"));
     CHECK_F(cfg.ls_tx, 0.044f); CHECK_F(cfg.ls_ty, 0.0205f); CHECK_F(cfg.ls_sx, 0.04f); CHECK_F(cfg.ls_sy, 0.02f);
 }
@@ -1628,6 +1630,9 @@ TEST(t_config_values) {
     write_ini("[PostProcess]\r\nAntialiasing=1\r\nSharpen=0.3\r\nAmbientOcclusion=9\r\nAmbientOcclusionRadius=0\r\nSoftParticles=-1\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_I(cfg.pp_aa, 1); CHECK_F(cfg.pp_sharpen, 0.3f); CHECK_F(cfg.pp_ao, 2.0f); CHECK_F(cfg.pp_ao_radius, 0.1f); CHECK_F(cfg.pp_soft, 0);
+    write_ini("[Shaders]\r\nCustom=1\r\nDump=1\r\nFolder=C:\\My Shaders\r\n");
+    load_config(GetModuleHandleA(NULL));
+    CHECK_I(cfg.cs_custom, 1); CHECK_I(cfg.cs_dump, 1); CHECK(!strcmp(cfg.cs_folder, "C:\\My Shaders"));
     write_ini("[Loading]\r\nFastTextureCompression=0\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_I(cfg.ld_fast_dxt, 0);
@@ -1677,6 +1682,7 @@ static IDirect3D9 *Direct3DCreate9_sys(void) {
     return c ? c(D3D_SDK_VERSION) : NULL;
 }
 #include "post_test.h"
+#include "shaders_test.h"
 
 /* ---------- [System] FlipModel / MaxFrameLatency (device.c), on a real Windows 9Ex device ---------- */
 TEST(t_flip_model) {
@@ -2004,6 +2010,9 @@ int main(int argc, char **argv) {
     RUN(t_post_view);
     RUN(t_post_ao);
     RUN(t_soft_particles);
+    RUN(t_custom_shaders);
+    RUN(t_shader_sun);
+    RUN(t_water_shaders);
     RUN(t_flip_model);
 
     DestroyWindow(g_testWnd);

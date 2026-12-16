@@ -86,7 +86,7 @@ static int po_texture(IDirect3DDevice9 *dev, IDirect3DTexture9 **t, UINT w, UINT
 }
 static int po_shader(IDirect3DDevice9 *dev, int i) {
     if (g_poShader[i]) return 1;
-    HRESULT hr = IDirect3DDevice9_CreatePixelShader(dev, k_poCode[i], &g_poShader[i]);
+    HRESULT hr = shaders_create_own_ps(dev, k_poCode[i], &g_poShader[i]);
     if (FAILED(hr)) { g_poShader[i] = NULL; slog("PostProcess: shader %d refused (0x%lx)", i, hr); return 0; }
     return 1;
 }

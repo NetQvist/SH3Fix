@@ -114,7 +114,7 @@ void soft_program_created(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVerte
     IDirect3DVertexShader9 *vs = NULL;
     int n = soft_translate(fn, code, 4096);
     HRESULT hr = n ? particles_create_shader(dev, code, &vs) : E_FAIL;
-    if (SUCCEEDED(hr) && !g_spPixel) hr = IDirect3DDevice9_CreatePixelShader(dev, k_ps_soft, &g_spPixel);
+    if (SUCCEEDED(hr) && !g_spPixel) hr = shaders_create_own_ps(dev, k_ps_soft, &g_spPixel);
     if (FAILED(hr)) {
         slog("SoftParticles: the particle program wasn't taken over (%d tokens, 0x%lx), its sprites stay as they are", n, hr);
         if (vs) IDirect3DVertexShader9_Release(vs);
