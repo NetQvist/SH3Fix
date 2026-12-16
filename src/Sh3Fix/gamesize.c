@@ -129,6 +129,47 @@ void msgpage_centre(void) {
     slog("msgpage moved to %.1f,%.1f", *x, *y);
 }
 
+/* The order box shown when a unit is spotted ("Message box" 0x3F340000 in group 0x3F330000) is exactly centred in stock's
+   1024x768 layout (287,-234 450x300), but GWX-KC (538) and OAE (455) only half adapted it to 1920x1080: too far left
+   and too high. How far it is off comes from the layout file the game loaded (box and parent Pos), so a mod that centres it
+   itself is left alone. Its text and buttons are children and follow. Called from Present until the item is there. */
+#define ORDERBOX_ID     0x3F340000u
+#define ORDERBOX_PARENT 0x3F330000u
+void orderbox_centre(void) {
+    static int state, tries;                 /* 0 = file not read, 1 = looking for the item, 2 = done */
+    static float dx, dy;
+    if (state == 2 || !g_menuPath[0] || !g_game || g_gameW <= 0 || g_gameH <= 0 || g_exeLo != 0x400000) return;
+    if (state == 0) {
+        state = 2;
+        FILE *f = fopen(g_menuPath, "rb");
+        if (!f) return;
+        char line[256]; unsigned id = 0; float box[4] = {0}, par[4] = {0}, v[4];
+        while (fgets(line, sizeof line, f)) {
+            if (line[0] == '[') id = 0;
+            else if (!_strnicmp(line, "ItemID=", 7)) id = (unsigned)strtoul(line + 7, NULL, 0);
+            else if ((id == ORDERBOX_ID || id == ORDERBOX_PARENT) && !_strnicmp(line, "Pos=", 4) &&
+                     sscanf(line + 4, "%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3]) == 4)
+                memcpy(id == ORDERBOX_ID ? box : par, v, sizeof v);
+        }
+        fclose(f);
+        if (box[2] <= 0 || box[3] <= 0 || par[2] <= 0) { slog("order box: not found in %s", g_menuPath); return; }
+        dx = (float)(int)((g_gameW - box[2]) * 0.5f - (par[0] + box[0]));
+        dy = (float)(int)((g_gameH + box[3]) * 0.5f - (par[1] + box[1]));
+        if (dx == 0 && dy == 0) return;
+        state = 1;
+    }
+    if (++tries > 2000) { slog("order box: menu item not found"); state = 2; return; }
+    void *(__thiscall *find)(void *, unsigned, void *, int) =
+        (void *(__thiscall *)(void *, unsigned, void *, int))(*(void ***)g_game)[GAME_FINDITEM_VT / 4];
+    if ((UINT_PTR)find < g_exeLo || (UINT_PTR)find >= g_exeHi) return;
+    BYTE *it = (BYTE *)find(g_game, ORDERBOX_ID, NULL, 1);
+    if (!it) return;
+    float *x = &FIELD(it, ITEM_X, float), *y = &FIELD(it, ITEM_Y, float);
+    slog("order box moved from %.1f,%.1f to %.1f,%.1f", *x, *y, *x + dx, *y + dy);
+    *x += dx; *y += dy;
+    state = 2;
+}
+
 /* ---------- cursor warp onto a focused menu item ([Display] FixDialogCursor) ----------
    When the game focuses a menu item with "move the mouse there" (e.g. the default button of a Yes/No box), it puts the
    cursor at the item: x = left + 2/3 width, y = 768 - (top - height/2) (sh3.exe!SH3_FOCUS_WARP_Y: mov ecx,0x300), then

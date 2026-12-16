@@ -12,7 +12,7 @@ Developed and tested with **GWX – Knight's Cross 2.5** and **OneAlex Extended 
 - **Replaces SH3 Enhancer:** runs the game at 1920x1080 for the GWX-KC/OAE interface layout and fits the 4:3 loading screens to 16:9 so they line up with the progress bar. All settings are in `sh3fix.ini`; SH3 Enhancer's `d3d9.ini` is not used.
 - **Keyboard and other programs keep working while the game loads.** SH3 Enhancer installed a system-wide keyboard hook that froze keyboard input and made other programs show "Not Responding" while the game was loading. Without SH3 Enhancer that is gone; SH3Fix also moves any other low-level input hooks off the game's busy main thread.
 - **The picture keeps its shape.** SH3Fix centres the game image, adds black bars where needed and keeps mouse input aligned.
-- **Dialog boxes** (Quit game, Are you sure?, Abandon mission) are centred again, using the box's own position in the mod's menu layout.
+- **Dialog boxes** (Quit game, Are you sure?, Abandon mission) are centred again, using the box's own position in the mod's menu layout. So is the order box shown when a unit is spotted ("Merchant spotted!").
 - **The event camera** picture fills its frame again (the mods sized it for SH3 Enhancer's internal 1024x768).
 - **Yes/No boxes** put the cursor on their default button again instead of 312 pixels above it (the game assumed a 768-pixel-high screen there).
 - **DPI-aware**, so Windows doesn't blur the game with its own scaling.

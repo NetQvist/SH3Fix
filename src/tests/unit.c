@@ -1439,12 +1439,14 @@ static const char *MENU_INI =
     "[G5]\r\nName=Slide Chronometer\r\nItemID=0x3FF00000\r\nParentID=0x3F000000\r\nPos=1893,501,284,384\r\n"
     "[G6]\r\nName=Clock Face\r\nItemID=0x3FE00000\r\nParentID=0x3F000000\r\nPos=-300,1160,323,275\r\n"
     "[G7]\r\nName=Group messages\r\nItemID=0x3F040000\r\nParentID=0x3F000000\r\nPos=394,130,811,130\r\n"
-    "[G8]\r\nName=Charts\r\nItemID=0x3F002000\r\nParentID=0x3F040000\r\nPos=1466,140,61,141\r\n";
-static BYTE g_items[5][0x100];
+    "[G8]\r\nName=Charts\r\nItemID=0x3F002000\r\nParentID=0x3F040000\r\nPos=1466,140,61,141\r\n"
+    "[G9]\r\nName=Group automatic target spotting\r\nItemID=0x3F330000\r\nParentID=0x3F000000\r\nPos=0,1080,1920,1080\r\n"
+    "[G10]\r\nName=Message box\r\nItemID=0x3F340000\r\nParentID=0x3F330000\r\nPos=455,-234,450,300\r\n";
+static BYTE g_items[6][0x100];
 static unsigned g_findCalls;
 static void *__fastcall fake_FindItem(void *self, void *edx, unsigned id, void *b, int quiet) {
     (void)self; (void)edx; (void)b; (void)quiet; g_findCalls++;
-    return id == 0x3F020000 ? g_items[0] : id == 0x3F420000 ? g_items[1] : id == 0x3FF00000 ? g_items[2] : id == 0x3FE00000 ? g_items[3] : id == 0x3F002000 ? g_items[4] : NULL;
+    return id == 0x3F020000 ? g_items[0] : id == 0x3F420000 ? g_items[1] : id == 0x3FF00000 ? g_items[2] : id == 0x3FE00000 ? g_items[3] : id == 0x3F002000 ? g_items[4] : id == 0x3F340000 ? g_items[5] : NULL;
 }
 static void *fakeGameVt[0x20];
 static void *fakeGame[2] = {fakeGameVt, 0};
@@ -1476,6 +1478,19 @@ TEST(t_menu_files) {
     CHECK_F(*(float *)(g_items[2] + 0x78), 1893 + extra);
     CHECK_F(*(float *)(g_items[3] + 0x78), -300 - extra);
     CHECK_F(*(float *)(g_items[4] + 0x78), 1466 + extra);
+    /* the order box ("Merchant spotted!") goes to the middle of 1920x1080, once; not without a game size (stock) */
+    int keepW = g_gameW, keepH = g_gameH;
+    float *bx = (float *)(g_items[5] + 0x78), *by = (float *)(g_items[5] + 0x7c);
+    *bx = 455; *by = -234;
+    g_gameW = g_gameH = 0;
+    orderbox_centre();
+    CHECK_F(*bx, 455);
+    g_gameW = 1920; g_gameH = 1080;
+    orderbox_centre();
+    CHECK_F(*bx, 735); CHECK_F(*by, -390);
+    orderbox_centre();
+    CHECK_F(*bx, 735); CHECK_F(*by, -390);
+    g_gameW = keepW; g_gameH = keepH;
     remove("menu_test.ini");
 }
 

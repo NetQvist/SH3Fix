@@ -349,6 +349,7 @@ static HRESULT present_game(IDirect3DDevice9 *dev, const RECT *src, const RECT *
     poll_clip();   /* before the load-screen skip: the window can get focus while loading */
     if (loading_skip_present()) return D3D_OK;
     msgpage_centre();
+    orderbox_centre();
     slideouts_to_edge();
     if (g_presents < 3) {
         slog("Present #%u hwnd=%p", g_presents, (void *)w);

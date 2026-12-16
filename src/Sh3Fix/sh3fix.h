@@ -284,6 +284,7 @@ void soft_report(void);
 void install_game_size_hooks(void);
 const char *menu_path(void);
 void msgpage_centre(void);
+void orderbox_centre(void);
 void install_dialog_cursor_fix(void);
 /* loadscreen.c */
 void loadscreen_hook_device(void **vt);
