@@ -169,18 +169,29 @@ static void __fastcall h_CamReleaseRT(void *self, void *edx) {
 static BYTE (__thiscall *o_ReflRender)(void *, void *, void *, int);
 static BYTE __fastcall h_ReflRender(void *self, void *edx, void *cam, void *transform, int b) {
     (void)edx;
-    if (!cam || cam != g_rtCam || !(g_rtK > 1.0f)) return o_ReflRender(self, cam, transform, b);
-    float f0 = FIELD(cam, CAM_INVTANX, float);
-    FIELD(cam, CAM_INVTANX, float) = f0 * g_rtK;
+    int wide = cam && cam == g_rtCam && g_rtK > 1.0f;
+    /* [Display] ShipReflections: many hulls fade in up to MaxVisDim 1..3, so they are nearly invisible unless the ship
+       fills the screen (GWX merchants), others are complete at 0.2. All parts get the range 0.02..0.2 for this call. */
+    int strong = cfg.ship_reflections && self && FIELD(self, REFL_MAXVIS, float) > 0.2f;
+    if (!wide && !strong) return o_ReflRender(self, cam, transform, b);
+    float f0 = 0.0f, mn = 0.0f, inv = 0.0f;
+    if (wide) { f0 = FIELD(cam, CAM_INVTANX, float); FIELD(cam, CAM_INVTANX, float) = f0 * g_rtK; }
+    if (strong) {
+        mn = FIELD(self, REFL_MINVIS, float); inv = FIELD(self, REFL_INVRANGE, float);
+        float lo = mn < 0.02f ? mn : 0.02f;
+        FIELD(self, REFL_MINVIS, float) = lo; FIELD(self, REFL_INVRANGE, float) = 1.0f / (0.2f - lo);
+    }
     BYTE r = o_ReflRender(self, cam, transform, b);
-    FIELD(cam, CAM_INVTANX, float) = f0;
+    if (strong) { FIELD(self, REFL_MINVIS, float) = mn; FIELD(self, REFL_INVRANGE, float) = inv; }
+    if (wide) FIELD(cam, CAM_INVTANX, float) = f0;
     return r;
 }
 /* From device.c's CreateDevice hook: SH3Controllers.act is loaded by then. */
 void reflection_hook(void) {
-    if (!(cfg.widescreen && cfg.widen_scene_effects) || o_ReflRender) return;
+    if ((!(cfg.widescreen && cfg.widen_scene_effects) && !cfg.ship_reflections) || o_ReflRender) return;
     HMODULE m = GetModuleHandleA("SH3Controllers.act");
     if (!m) { slog("reflection size: SH3Controllers.act not loaded, left alone"); return; }
+    if (cfg.ship_reflections) slog("ShipReflections: on");
     /* sub esp,0x20; push ebp; mov ebp,ecx; mov dword ptr [..],0 and the first `ret 0xc` */
     hook_checked("reflection size SH3Controllers.act+0x13540", (BYTE *)m + CONTROLLERS_REFL_RENDER,
                  "\x83\xec\x20\x55\x8b\xe9\xc7\x05", 8, 0x1d, "\xc2\x0c\x00", 3, (void *)h_ReflRender, &o_ReflRender);

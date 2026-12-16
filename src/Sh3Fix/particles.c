@@ -61,6 +61,11 @@ int pt_is_particle_shader(const DWORD *fn) {
     return 0;
 }
 
+/* Past our own CreateVertexShader hook (softpart.c's translated program). */
+HRESULT particles_create_shader(IDirect3DDevice9 *dev, const DWORD *fn, IDirect3DVertexShader9 **out) {
+    return o_CreateVertexShader ? o_CreateVertexShader(dev, fn, out) : IDirect3DDevice9_CreateVertexShader(dev, fn, out);
+}
+
 static int pt_known(IDirect3DVertexShader9 *s) {
     for (int i = 0; i < g_ptShaderCount; i++) if (g_ptShaders[i] == s) return 1;
     return 0;
@@ -122,6 +127,7 @@ static HRESULT WINAPI h_CreateVertexShader(IDirect3DDevice9 *dev, const DWORD *f
     if (dev == g_dev && SUCCEEDED(hr) && out && *out && pt_is_particle_shader(fn) && g_ptShaderCount < PT_MAX_SHADERS) {
         g_ptShaders[g_ptShaderCount++] = *out;
         slog("ScaleParticles: particle vertex program recognised (%p, %d so far)", (void *)*out, g_ptShaderCount);
+        soft_program_created(dev, fn, *out);
     }
     return hr;
 }
@@ -130,7 +136,7 @@ static HRESULT WINAPI h_CreateVertexShader(IDirect3DDevice9 *dev, const DWORD *f
    program, dropped otherwise. */
 static HRESULT WINAPI h_SetVertexShader(IDirect3DDevice9 *dev, IDirect3DVertexShader9 *s) {
     HRESULT hr = o_SetVertexShader(dev, s);
-    if (dev != g_dev || !g_ptPending) return hr;
+    if (dev != g_dev || !g_ptPending || g_inRuntimePresent) return hr;   /* post.c's own passes don't count */
     g_ptPending = 0;
     if (!s || !pt_known(s)) return hr;
     float scale = pt_scale(dev);
@@ -192,7 +198,11 @@ void particles_device_reset(IDirect3DDevice9 *dev) {
 /* Device method hooks (called once from device.c's CreateDevice hook, before MH_EnableHook). The shaders are created
    while the game loads Particles.act, after the device exists. */
 void particles_hook_device(void **vt) {
-    if (!cfg.scale_particles) { slog("ScaleParticles: off"); return; }
+    if (!cfg.scale_particles) {
+        slog("ScaleParticles: off");
+        if (cfg.pp_soft > 0.0f) MH_CreateHook(vt[91], (void *)h_CreateVertexShader, (void **)&o_CreateVertexShader);
+        return;
+    }
     MH_STATUS a = MH_CreateHook(vt[91], (void *)h_CreateVertexShader, (void **)&o_CreateVertexShader);
     MH_STATUS b = MH_CreateHook(vt[92], (void *)h_SetVertexShader, (void **)&o_SetVertexShader);
     MH_STATUS c = MH_CreateHook(vt[94], (void *)h_SetVertexShaderConstantF, (void **)&o_SetVertexShaderConstantF);

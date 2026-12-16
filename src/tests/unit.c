@@ -1450,9 +1450,11 @@ static int g_camSetRTCalls;
 static void __fastcall rec_CamSetRT(void *self, void *edx, void *tex, int a, int b, float x0, float y0, float x1, float y1, float pa) {
     (void)self; (void)edx; (void)tex; (void)a; (void)b; (void)x0; (void)y0; (void)x1; (void)y1; (void)pa; g_camSetRTCalls++;
 }
-static float g_reflSeen;
+static float g_reflSeen, g_reflMin, g_reflInv;
 static BYTE __fastcall rec_ReflRender(void *self, void *edx, void *cam, void *t, int b) {
-    (void)self; (void)edx; (void)t; g_reflSeen = cam_f(cam, 0xf0); return (BYTE)b;
+    (void)edx; (void)t;
+    if (self) { g_reflMin = cam_f(self, 0x54); g_reflInv = cam_f(self, 0x5c); }
+    g_reflSeen = cam_f(cam, 0xf0); return (BYTE)b;
 }
 TEST(t_scene_effects) {
     ws_setup(); cfg.widen_scene_effects = 1;
@@ -1491,9 +1493,19 @@ TEST(t_scene_effects) {
     CHECK_I(h_ReflRender(NULL, NULL, mirror, NULL, 1), 1);
     CHECK_F(g_reflSeen, 1.0f / 0.7f); CHECK_F(cam_f(mirror, 0xf0), 1.0f / (0.7f * WS_K));
     CHECK_I(h_ReflRender(NULL, NULL, cam, NULL, 0), 0); CHECK_F(g_reflSeen, 2.0f);
+    /* ShipReflections: a hull fading in up to 2.0 gets the range 0.02..0.2 for the call; a range that is fine stays */
+    void *refl = cam_new();
+    cam_setf(refl, 0x54, 0.05f); cam_setf(refl, 0x58, 2.0f); cam_setf(refl, 0x5c, 1.0f / 1.95f);
+    h_ReflRender(refl, NULL, cam, NULL, 1); CHECK_F(g_reflMin, 0.05f); CHECK_F(g_reflInv, 1.0f / 1.95f);   /* off */
+    cfg.ship_reflections = 1;
+    h_ReflRender(refl, NULL, cam, NULL, 1); CHECK_F(g_reflMin, 0.02f); CHECK_F(g_reflInv, 1.0f / 0.18f);
+    CHECK_F(cam_f(refl, 0x54), 0.05f); CHECK_F(cam_f(refl, 0x5c), 1.0f / 1.95f);
+    cam_setf(refl, 0x58, 0.2f);
+    h_ReflRender(refl, NULL, cam, NULL, 1); CHECK_F(g_reflMin, 0.05f);
+    free(refl);
     h_CamReleaseRT(mirror, NULL);
     CHECK(g_rtCam == NULL);
-    cam_setf(mirror, 0x98, -8.0f);                             /* another view's reflection */
+    cam_setf(mirror, 0x98, -8.0f);                            /* another view's reflection */
     h_CamSetRT(mirror, NULL, water, 0, 0, 0, 0, 1, 1, 1);
     CHECK(g_rtCam == NULL);
     free(mirror); free(water);
@@ -1571,7 +1583,7 @@ TEST(t_config_defaults) {
     CHECK_I(cfg.always_active, 1); CHECK_I(cfg.background_audio, 1); CHECK_I(cfg.no_power_throttling, 1);
     CHECK_I(cfg.widescreen, 0); CHECK_I(cfg.correct_aspect, 1); CHECK_I(cfg.widen_scene_effects, 1);
     CHECK_I(cfg.fix_sun_probe, 1); CHECK_I(cfg.fix_sun_halo, 1); CHECK_I(cfg.sun_count_scale, 1);
-    CHECK_I(cfg.scale_particles, 1);
+    CHECK_I(cfg.scale_particles, 1); CHECK_I(cfg.ship_reflections, 0);
     CHECK_I(cfg.out_w, 0); CHECK_I(cfg.out_h, 0); CHECK_I(cfg.supersample, 1);
     CHECK_I(cfg.anisotropic_filtering, 0);
     CHECK_I(cfg.clip_interface, 0); CHECK_I(cfg.widen_overlays, 1); CHECK_I(cfg.slideouts_to_edge, 1); CHECK_I(cfg.parked_to_edge, 1); CHECK_I(cfg.hide_damage_sprites, 1);
@@ -1583,6 +1595,7 @@ TEST(t_config_defaults) {
     CHECK_I(cfg.d3d9ex, 0); CHECK_I(cfg.flip_model, 0); CHECK_I(cfg.frame_latency, 0);
     CHECK_I(cfg.debug_log, 0);
     CHECK_F(cfg.sun_halo_strength, 1.0f);
+    CHECK_I(cfg.pp_aa, 0); CHECK_F(cfg.pp_sharpen, 0); CHECK_F(cfg.pp_ao, 0); CHECK_F(cfg.pp_ao_radius, 1.5f); CHECK_F(cfg.pp_soft, 0);
     CHECK(!strcmp(cfg.monitor, "0"));
     CHECK_F(cfg.ls_tx, 0.044f); CHECK_F(cfg.ls_ty, 0.0205f); CHECK_F(cfg.ls_sx, 0.04f); CHECK_F(cfg.ls_sy, 0.02f);
 }
@@ -1612,6 +1625,9 @@ TEST(t_config_values) {
     write_ini("[Display]\r\nSunHaloStrength=50\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_F(cfg.sun_halo_strength, 10.0f);
+    write_ini("[PostProcess]\r\nAntialiasing=1\r\nSharpen=0.3\r\nAmbientOcclusion=9\r\nAmbientOcclusionRadius=0\r\nSoftParticles=-1\r\n");
+    load_config(GetModuleHandleA(NULL));
+    CHECK_I(cfg.pp_aa, 1); CHECK_F(cfg.pp_sharpen, 0.3f); CHECK_F(cfg.pp_ao, 2.0f); CHECK_F(cfg.pp_ao_radius, 0.1f); CHECK_F(cfg.pp_soft, 0);
     write_ini("[Loading]\r\nFastTextureCompression=0\r\n");
     load_config(GetModuleHandleA(NULL));
     CHECK_I(cfg.ld_fast_dxt, 0);
@@ -1654,6 +1670,13 @@ TEST(t_config_values) {
     CHECK_I(cfg.supersample, 4); CHECK_I(cfg.ls_maxscale, 1);
     remove(g_iniPath);
 }
+
+static IDirect3D9 *Direct3DCreate9_sys(void) {
+    HMODULE m = LoadLibraryA(system_d3d9_path());
+    IDirect3D9 *(WINAPI *c)(UINT) = m ? (IDirect3D9 *(WINAPI *)(UINT))GetProcAddress(m, "Direct3DCreate9") : NULL;
+    return c ? c(D3D_SDK_VERSION) : NULL;
+}
+#include "post_test.h"
 
 /* ---------- [System] FlipModel / MaxFrameLatency (device.c), on a real Windows 9Ex device ---------- */
 TEST(t_flip_model) {
@@ -1978,6 +2001,9 @@ int main(int argc, char **argv) {
     RUN(t_config_values);
     RUN(t_d3d9ex);
     RUN(t_d3d9ex_table);
+    RUN(t_post_view);
+    RUN(t_post_ao);
+    RUN(t_soft_particles);
     RUN(t_flip_model);
 
     DestroyWindow(g_testWnd);

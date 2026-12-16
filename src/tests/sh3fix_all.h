@@ -9,6 +9,8 @@
 #include "../Sh3Fix/interface.c"
 #include "../Sh3Fix/sun.c"
 #include "../Sh3Fix/particles.c"
+#include "../Sh3Fix/post.c"
+#include "../Sh3Fix/softpart.c"
 #include "../Sh3Fix/gamesize.c"
 #include "../Sh3Fix/loadscreen.c"
 #include "../Sh3Fix/loading.c"

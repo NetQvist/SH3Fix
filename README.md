@@ -104,6 +104,7 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `FixSunGlareProbe` | 1 | Remap the sun-glare probe when the real backbuffer is larger than the game's layout resolution |
 | `SunGlareCountScale` | 1 | Normalise the remapped probe's sample count so higher render resolutions keep the game's glare strength |
 | `ScaleParticles` | 1 | Keep smoke, wake foam, spray and splashes at their intended size when rendering above the game's layout resolution. The game sizes these sprites in its own pixels, so without it they shrink by the render scale (2× supersampling: half size): smoke breaks into separate puffs and spray into white specks. `sh3fix.log` shows `ScaleParticles:` lines (the program found, the scale, the device's largest point size) |
+| `ShipReflections` | 0 | 1 = hulls are mirrored in the water at normal viewing distances. In the ship files many parts only get a clear reflection when they look very large on screen. Parts whose reflection is switched off in the files (nearly all of OAE's) stay without one |
 | `SunHaloStrength` | 1 | Brightness of the glow around the sun: 1 = the game's own, 2 = twice as bright, 0 = none (up to 10). The halo takes its colour from the weather and the sun's height, so it is faint in overcast and with a low sun; 2–3 gives a clearer glow there |
 
 ### `[Widescreen]` — ultrawide (experimental)
@@ -118,6 +119,19 @@ All settings are in `sh3fix.ini` next to `sh3.exe`, grouped in the sections belo
 | `ParkedToEdge` | 1 | Move items parked just outside the 16:9 area and dragged in (stopwatch in OAE and GWX, GWX's clock and chart tabs) to the real screen edge on that side (needs `SlideOutsToEdge`) |
 | `HideDamageSprites` | 1 | Hide the crew/damage screen's compartment pictures drawn outside the 16:9 area and two parked zero-size crew progress bars. The bars draw normally when repositioned or resized. |
 | `FixSunHalo` | 1 | Align the sun halo and its marker with the sun |
+
+### `[PostProcess]` — effects on the 3D view (off by default)
+Drawn before the interface, so text and instruments stay untouched. Best with `Supersample` 1 or 2.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Antialiasing` | 0 | 1 = smooth jagged edges. Much cheaper than `Supersample`, and works together with it |
+| `Sharpen` | 0 | 0 = off, 0.3 = light, 1 = strongest |
+| `AmbientOcclusion` | 0 | Contact shading: darkens corners and places where surfaces meet. 0 = off, 1 = normal, up to 2. Fades out between 200 and 600 m |
+| `AmbientOcclusionRadius` | 1.5 | How far that shading reaches, in metres (0.1–20) |
+| `SoftParticles` | 0 | Smoke, spray and foam fade out where they meet water and hulls instead of ending in a hard line. 0 = off, 0.5 = normal, up to 2 |
+
+`AmbientOcclusion` and `SoftParticles` need a graphics driver with readable depth buffers (INTZ); `sh3fix.log` says if there is none.
 
 ### `[System]` — input and background behaviour
 | Key | Default | Meaning |

@@ -61,6 +61,7 @@ static int is_game_pp(HWND focus, const D3DPRESENT_PARAMETERS *p) {
    docs/sh3fix.md), and the bars only fit into the backbuffer (ss_downsample's window-shaped region) when it is
    bigger than the image. */
 static int g_ssActive = 1;             /* supersampling factor in use (1 = off) */
+int post_supersample(void) { return g_ssActive; }
 /* Would the picture (ow x oh) get black bars in the game window? */
 static int needs_bars(LONG ow, LONG oh) {
     RECT c;
@@ -249,7 +250,7 @@ static HRESULT (WINAPI *o_Present)(IDirect3DDevice9 *, const RECT *, const RECT 
    2026-12-05, borderless window covering the monitor). Likely cause: once Windows shows a full-screen flip chain
    directly (independent flip / overlay plane) instead of composing it, it can blend by the buffer's alpha, and
    the game leaves arbitrary alpha in its backbuffer. A bordered test window (always composed) never showed it. */
-static int g_inRuntimePresent;   /* inside the flip chain's Present (device.c d3d_runtime_call) */
+int g_inRuntimePresent;          /* inside the flip chain's Present (device.c d3d_runtime_call) or one of post.c's passes */
 static IDirect3DSwapChain9 *g_flip;
 static UINT g_flipW, g_flipH;
 static int g_flipOff, g_flipShown;   /* given up (before any flip) / a flip Present succeeded */
@@ -491,13 +492,14 @@ static HRESULT WINAPI h_Reset(IDirect3DDevice9 *dev, D3DPRESENT_PARAMETERS *p) {
         log_pp("Reset fix", p);
         ss_release();                  /* D3DPOOL_DEFAULT surfaces must be gone before Reset */
         flip_release();                /* the flip chain too (drawing to one kept across Reset crashed) */
+        post_device_lost(dev);
     }
     HRESULT hr = o_Reset(dev, p);
     if (dev == g_dev && p) {
         ws_leave(p, vw, vh, hr);
         slog("  Reset -> 0x%lx", hr);
         ws_refresh_bb(dev);
-        if (SUCCEEDED(hr)) { apply_frame_latency(dev); particles_device_reset(dev); }
+        if (SUCCEEDED(hr)) { apply_frame_latency(dev); particles_device_reset(dev); post_device_ready(dev); }
         repaint();
     }
     return hr;
@@ -566,6 +568,7 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
         force_pp(pp);
         ws_enter(pp, &vw, &vh);
         log_pp("CreateDevice fix", pp);
+        post_device_gone();            /* what an earlier device left */
     }
     IDirect3D9 *ex = game ? ex_fallback_object(d3d) : NULL;
     HRESULT hr = call_create(o_CreateDevice, d3d, ex, ad, type, focus, beh, pp, out);
@@ -603,6 +606,7 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
                 loadscreen_hook_device(vt);
                 sun_hook_device(vt);
                 particles_hook_device(vt);
+                soft_hook_device(vt);
                 reflection_hook();
                 slog("  device hooks: %s", MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
             }
@@ -612,6 +616,7 @@ static HRESULT create_device(CreateDevice_t o_CreateDevice, IDirect3D9 *d3d, UIN
             apply_frame_latency(*out);
             if (cfg.flip_model && !g_exDevice) slog("flip model: off (not a 9Ex device)");
             ws_refresh_bb(*out);
+            post_device_ready(*out);
             repaint();
         }
         log_kernel_size("after CreateDevice");
