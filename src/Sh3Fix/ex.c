@@ -80,8 +80,13 @@ typedef struct {
     UINT w, h; D3DFORMAT fmt;
     WORD levels; BYTE persistent, freed;     /* freed: S was freed once (a new S makes it persistent) */
     DWORD written;                           /* levels written since S was created */
+    DWORD hashed;                            /* [Memory] ShareDuplicateTextures: levels whose content is in hash */
+    BYTE hashBad;                            /* a partial or repeated write: no content hash for this texture */
+    BYTE inShare;                            /* in memory.c's table of shared textures */
+    DWORD hash[4];                           /* sum of the per-level content hashes (memory.c) */
 } ExTex;
-typedef struct { IDirect3DTexture9 *t; UINT level; DWORD flags; int hasRect; RECT r; } ExOpen;
+typedef struct { IDirect3DTexture9 *t; UINT level; DWORD flags; int hasRect; RECT r; const BYTE *bits; INT pitch; } ExOpen;
+int g_exHash;                                /* memory.c: hash every level written through a staging copy */
 static ExTex *g_ext;                         /* open-addressing table keyed by t, backward-shift deletes */
 static LONG g_extN;
 static ExOpen g_extOpen[EXT_OPEN];
@@ -193,6 +198,7 @@ static HRESULT ext_lock(ExTex *e, UINT level, D3DLOCKED_RECT *lr, const RECT *r,
     if (SUCCEEDED(hr)) {
         ExOpen *o = &g_extOpen[g_extOpenN++];
         o->t = e->t; o->level = level; o->flags = flags; o->hasRect = r != NULL;
+        o->bits = (const BYTE *)lr->pBits; o->pitch = lr->Pitch;
         if (r) o->r = *r;
     }
     return hr;
@@ -203,13 +209,22 @@ static HRESULT ext_unlock(ExTex *e, UINT level) {
     if (!o || !e->s) return D3DERR_INVALIDCALL;
     ExOpen op = *o;
     *o = g_extOpen[--g_extOpenN];
+    RECT r = op.r;
+    UINT lw = e->w >> level, lh = e->h >> level;
+    if (!lw) lw = 1;
+    if (!lh) lh = 1;
+    if (g_exHash && !(op.flags & D3DLOCK_READONLY) && !e->hashBad) {
+        /* content hash of the level while S is still locked: only whole-level writes, each level once */
+        int full = !op.hasRect || (r.left <= 0 && r.top <= 0 && (UINT)r.right >= lw && (UINT)r.bottom >= lh);
+        if (!full || (e->hashed >> level & 1) || !op.bits) e->hashBad = 1;
+        else { mem_hash_level(op.bits, op.pitch, lw, lh, e->fmt, level, e->hash); e->hashed |= 1u << level; }
+    }
     HRESULT hr = e->s->lpVtbl->UnlockRect(e->s, level);
     if (!(op.flags & D3DLOCK_READONLY)) {
         IDirect3DSurface9 *ss = NULL, *ts = NULL;
         e->s->lpVtbl->GetSurfaceLevel(e->s, level, &ss);
         e->t->lpVtbl->GetSurfaceLevel(e->t, level, &ts);
-        RECT r = op.r; POINT p = {r.left, r.top};
-        UINT lw = e->w >> level, lh = e->h >> level;
+        POINT p = {r.left, r.top};
         int whole = !op.hasRect || (r.left <= 0 && r.top <= 0 && (UINT)r.right >= lw && (UINT)r.bottom >= lh) || lw < 4 || lh < 4;
         HRESULT uh = ss && ts ? g_dev->lpVtbl->UpdateSurface(g_dev, ss, whole ? NULL : &r, ts, whole ? NULL : &p) : E_FAIL;
         if (FAILED(uh) && InterlockedIncrement(&g_exs.failed) <= 20)
@@ -241,8 +256,37 @@ static ExTex *ext_of_surface(IDirect3DSurface9 *s, UINT *level) {
     return NULL;
 }
 
+static HRESULT ext_tex_lock(IDirect3DTexture9 *t, UINT level, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags, void *ra);
+static HRESULT ext_tex_unlock(IDirect3DTexture9 *t, UINT level, void *ra);
+static HRESULT ext_surf_lock(IDirect3DSurface9 *s, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags, void *ra);
+static HRESULT ext_surf_unlock(IDirect3DSurface9 *s, void *ra);
+/* The hooks measure (memory.c, [Memory] Owners) and pass on with the caller's return address. */
 static HRESULT WINAPI h_ExTexLock(IDirect3DTexture9 *t, UINT level, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags) {
-    if (!g_extN || ex_runtime_call(__builtin_return_address(0))) return o_ExTexLock(t, level, lr, r, flags);
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = ext_tex_lock(t, level, lr, r, flags, __builtin_return_address(0));
+    mem_track_end(MT_TEX_LOCK, m);
+    return hr;
+}
+static HRESULT WINAPI h_ExTexUnlock(IDirect3DTexture9 *t, UINT level) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = ext_tex_unlock(t, level, __builtin_return_address(0));
+    mem_track_end(MT_TEX_UNLOCK, m);
+    return hr;
+}
+static HRESULT WINAPI h_ExSurfLock(IDirect3DSurface9 *s, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = ext_surf_lock(s, lr, r, flags, __builtin_return_address(0));
+    mem_track_end(MT_TEX_LOCK, m);
+    return hr;
+}
+static HRESULT WINAPI h_ExSurfUnlock(IDirect3DSurface9 *s) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = ext_surf_unlock(s, __builtin_return_address(0));
+    mem_track_end(MT_TEX_UNLOCK, m);
+    return hr;
+}
+static HRESULT ext_tex_lock(IDirect3DTexture9 *t, UINT level, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags, void *ra) {
+    if (!g_extN || ex_runtime_call(ra)) return o_ExTexLock(t, level, lr, r, flags);
     EnterCriticalSection(&g_extCs);
     ExTex *e = ext_find(t);
     if (!e) { LeaveCriticalSection(&g_extCs); return o_ExTexLock(t, level, lr, r, flags); }
@@ -250,8 +294,8 @@ static HRESULT WINAPI h_ExTexLock(IDirect3DTexture9 *t, UINT level, D3DLOCKED_RE
     LeaveCriticalSection(&g_extCs);
     return hr;
 }
-static HRESULT WINAPI h_ExTexUnlock(IDirect3DTexture9 *t, UINT level) {
-    if (!g_extN || ex_runtime_call(__builtin_return_address(0))) return o_ExTexUnlock(t, level);
+static HRESULT ext_tex_unlock(IDirect3DTexture9 *t, UINT level, void *ra) {
+    if (!g_extN || ex_runtime_call(ra)) return o_ExTexUnlock(t, level);
     EnterCriticalSection(&g_extCs);
     ExTex *e = ext_find(t);
     if (!e) { LeaveCriticalSection(&g_extCs); return o_ExTexUnlock(t, level); }
@@ -259,8 +303,8 @@ static HRESULT WINAPI h_ExTexUnlock(IDirect3DTexture9 *t, UINT level) {
     LeaveCriticalSection(&g_extCs);
     return hr;
 }
-static HRESULT WINAPI h_ExSurfLock(IDirect3DSurface9 *s, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags) {
-    if (!g_extN || ex_runtime_call(__builtin_return_address(0))) return o_ExSurfLock(s, lr, r, flags);
+static HRESULT ext_surf_lock(IDirect3DSurface9 *s, D3DLOCKED_RECT *lr, const RECT *r, DWORD flags, void *ra) {
+    if (!g_extN || ex_runtime_call(ra)) return o_ExSurfLock(s, lr, r, flags);
     EnterCriticalSection(&g_extCs);
     UINT level = 0;
     ExTex *e = ext_of_surface(s, &level);
@@ -269,8 +313,8 @@ static HRESULT WINAPI h_ExSurfLock(IDirect3DSurface9 *s, D3DLOCKED_RECT *lr, con
     LeaveCriticalSection(&g_extCs);
     return hr;
 }
-static HRESULT WINAPI h_ExSurfUnlock(IDirect3DSurface9 *s) {
-    if (!g_extN || ex_runtime_call(__builtin_return_address(0))) return o_ExSurfUnlock(s);
+static HRESULT ext_surf_unlock(IDirect3DSurface9 *s, void *ra) {
+    if (!g_extN || ex_runtime_call(ra)) return o_ExSurfUnlock(s);
     EnterCriticalSection(&g_extCs);
     UINT level = 0;
     ExTex *e = ext_of_surface(s, &level);
@@ -305,11 +349,52 @@ static HRESULT WINAPI h_ExSurfDesc(IDirect3DSurface9 *s, D3DSURFACE_DESC *d) {
 static ULONG WINAPI h_ExTexRelease(IDirect3DTexture9 *t) {
     ULONG r = o_ExTexRelease(t);
     if (r == 0 && g_extN) {
+        DWORD hash[4]; int shared = 0;
         EnterCriticalSection(&g_extCs);
         ExTex *e = ext_find(t);
-        if (e) ext_remove(e);
+        if (e) {
+            if (e->inShare) { shared = 1; memcpy(hash, e->hash, sizeof hash); }
+            ext_remove(e);
+        }
         LeaveCriticalSection(&g_extCs);
+        if (shared) mem_texture_gone(t, hash);
     }
+    return r;
+}
+/* memory.c: this texture is now in its share table (its final Release reports back through mem_texture_gone) */
+void ex_tex_mark_shared(IDirect3DTexture9 *t) {
+    if (!g_ext || !t) return;
+    EnterCriticalSection(&g_extCs);
+    ExTex *e = ext_find(t);
+    if (e) e->inShare = 1;
+    LeaveCriticalSection(&g_extCs);
+}
+
+/* memory.c: the content hash of a static default texture whose every level was written whole, once, through its
+   staging copy (and never again after the upload). 0 when there is none. */
+int ex_tex_digest(IDirect3DTexture9 *t, ExDigest *d) {
+    int ok = 0;
+    if (!g_ext || !t) return 0;
+    EnterCriticalSection(&g_extCs);
+    ExTex *e = ext_find(t);
+    if (e && !e->hashBad && !e->persistent && e->levels && e->levels <= 32 &&
+        e->hashed == (e->levels == 32 ? 0xffffffffu : (1u << e->levels) - 1)) {
+        d->w = e->w; d->h = e->h; d->fmt = e->fmt; d->levels = e->levels;
+        memcpy(d->hash, e->hash, sizeof d->hash);
+        d->bytes = ext_bytes(e);
+        ok = 1;
+    }
+    LeaveCriticalSection(&g_extCs);
+    return ok;
+}
+/* memory.c: was this texture locked again after its upload (a texture the game writes during play)? */
+int ex_tex_rewritten(IDirect3DTexture9 *t) {
+    int r = 0;
+    if (!g_ext || !t) return 0;
+    EnterCriticalSection(&g_extCs);
+    ExTex *e = ext_find(t);
+    r = e && (e->persistent || e->hashBad);
+    LeaveCriticalSection(&g_extCs);
     return r;
 }
 
@@ -328,8 +413,17 @@ static int ext_wanted(DWORD usage, D3DPOOL pool) {
     return cfg.d3d9ex == 1 && pool == D3DPOOL_MANAGED && !(usage & ~(DWORD)D3DUSAGE_WRITEONLY);
 }
 
+static HRESULT ext_create_texture(IDirect3DDevice9 *dev, UINT w, UINT h, UINT lv, DWORD use, D3DFORMAT f, D3DPOOL pool,
+                                  IDirect3DTexture9 **out, HANDLE *sh);
 static HRESULT WINAPI h_ExCreateTexture(IDirect3DDevice9 *dev, UINT w, UINT h, UINT lv, DWORD use, D3DFORMAT f, D3DPOOL pool,
                                         IDirect3DTexture9 **out, HANDLE *sh) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = ext_create_texture(dev, w, h, lv, use, f, pool, out, sh);
+    mem_track_end(MT_TEX_CREATE, m);
+    return hr;
+}
+static HRESULT ext_create_texture(IDirect3DDevice9 *dev, UINT w, UINT h, UINT lv, DWORD use, D3DFORMAT f, D3DPOOL pool,
+                                  IDirect3DTexture9 **out, HANDLE *sh) {
     DWORD u = use; D3DPOOL p = pool;
     if (dev == g_dev && g_exDevice && ext_wanted(use, pool) && o_ExTexLock && out) {
         HRESULT hr = o_ExCreateTexture(dev, w, h, lv, 0, f, D3DPOOL_DEFAULT, out, sh);
@@ -382,20 +476,78 @@ static HRESULT WINAPI h_ExCreateCube(IDirect3DDevice9 *dev, UINT e, UINT lv, DWO
 static HRESULT (WINAPI *o_ExCreateVB)(IDirect3DDevice9 *, UINT, DWORD, DWORD, D3DPOOL, IDirect3DVertexBuffer9 **, HANDLE *);
 static HRESULT WINAPI h_ExCreateVB(IDirect3DDevice9 *dev, UINT len, DWORD use, DWORD fvf, D3DPOOL pool, IDirect3DVertexBuffer9 **out, HANDLE *sh) {
     DWORD u = use; D3DPOOL p = pool;
-    if (dev != g_dev || !g_exDevice || !ex_map(0, &u, &p)) return o_ExCreateVB(dev, len, use, fvf, pool, out, sh);
-    HRESULT hr = o_ExCreateVB(dev, len, u, fvf, p, out, sh);
-    if (FAILED(hr)) { ex_fail(EXK_VB, hr, hr, len, 1, use, fvf); InterlockedIncrement(&g_exFailed); }
-    else ex_count(EXK_VB, len, 1);
+    LONGLONG m = mem_track_begin();
+    HRESULT hr;
+    if (dev != g_dev || !g_exDevice || !ex_map(0, &u, &p)) hr = o_ExCreateVB(dev, len, use, fvf, pool, out, sh);
+    else {
+        hr = o_ExCreateVB(dev, len, u, fvf, p, out, sh);
+        if (FAILED(hr)) { ex_fail(EXK_VB, hr, hr, len, 1, use, fvf); InterlockedIncrement(&g_exFailed); }
+        else ex_count(EXK_VB, len, 1);
+    }
+    mem_track_end(MT_VB_CREATE, m);
     return hr;
 }
 static HRESULT (WINAPI *o_ExCreateIB)(IDirect3DDevice9 *, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DIndexBuffer9 **, HANDLE *);
 static HRESULT WINAPI h_ExCreateIB(IDirect3DDevice9 *dev, UINT len, DWORD use, D3DFORMAT f, D3DPOOL pool, IDirect3DIndexBuffer9 **out, HANDLE *sh) {
     DWORD u = use; D3DPOOL p = pool;
-    if (dev != g_dev || !g_exDevice || !ex_map(0, &u, &p)) return o_ExCreateIB(dev, len, use, f, pool, out, sh);
-    HRESULT hr = o_ExCreateIB(dev, len, u, f, p, out, sh);
-    if (FAILED(hr)) { ex_fail(EXK_IB, hr, hr, len, 1, use, (DWORD)f); InterlockedIncrement(&g_exFailed); }
-    else ex_count(EXK_IB, len, 1);
+    LONGLONG m = mem_track_begin();
+    HRESULT hr;
+    if (dev != g_dev || !g_exDevice || !ex_map(0, &u, &p)) hr = o_ExCreateIB(dev, len, use, f, pool, out, sh);
+    else {
+        hr = o_ExCreateIB(dev, len, u, f, p, out, sh);
+        if (FAILED(hr)) { ex_fail(EXK_IB, hr, hr, len, 1, use, (DWORD)f); InterlockedIncrement(&g_exFailed); }
+        else ex_count(EXK_IB, len, 1);
+    }
+    mem_track_end(MT_IB_CREATE, m);
     return hr;
+}
+
+/* [Memory] Owners: buffer Lock/Unlock, measured only (the private memory the driver commits when a buffer is filled). */
+static HRESULT (WINAPI *o_ExVbLock)(IDirect3DVertexBuffer9 *, UINT, UINT, void **, DWORD);
+static HRESULT (WINAPI *o_ExVbUnlock)(IDirect3DVertexBuffer9 *);
+static HRESULT (WINAPI *o_ExIbLock)(IDirect3DIndexBuffer9 *, UINT, UINT, void **, DWORD);
+static HRESULT (WINAPI *o_ExIbUnlock)(IDirect3DIndexBuffer9 *);
+static HRESULT WINAPI h_ExVbLock(IDirect3DVertexBuffer9 *b, UINT o, UINT n, void **p, DWORD f) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = o_ExVbLock(b, o, n, p, f);
+    mem_track_end(MT_VB_LOCK, m);
+    return hr;
+}
+static HRESULT WINAPI h_ExVbUnlock(IDirect3DVertexBuffer9 *b) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = o_ExVbUnlock(b);
+    mem_track_end(MT_VB_UNLOCK, m);
+    return hr;
+}
+static HRESULT WINAPI h_ExIbLock(IDirect3DIndexBuffer9 *b, UINT o, UINT n, void **p, DWORD f) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = o_ExIbLock(b, o, n, p, f);
+    mem_track_end(MT_IB_LOCK, m);
+    return hr;
+}
+static HRESULT WINAPI h_ExIbUnlock(IDirect3DIndexBuffer9 *b) {
+    LONGLONG m = mem_track_begin();
+    HRESULT hr = o_ExIbUnlock(b);
+    mem_track_end(MT_IB_UNLOCK, m);
+    return hr;
+}
+/* Method code taken from probe buffers (default pool, as the game's buffers under D3D9Ex). */
+static void ex_hook_buffer_locks(IDirect3DDevice9 *dev) {
+    IDirect3DVertexBuffer9 *vb = NULL; IDirect3DIndexBuffer9 *ib = NULL;
+    if (FAILED(dev->lpVtbl->CreateVertexBuffer(dev, 64, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb, NULL)) || !vb ||
+        FAILED(dev->lpVtbl->CreateIndexBuffer(dev, 64, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, NULL)) || !ib) {
+        slog("[Memory] Owners: no probe buffers, buffer locks not measured");
+        if (vb) vb->lpVtbl->Release(vb);
+        return;
+    }
+    void **vv = *(void ***)vb, **iv = *(void ***)ib;
+    MH_STATUS s[4] = {MH_CreateHook(vv[11], (void *)h_ExVbLock, (void **)&o_ExVbLock),
+                      MH_CreateHook(vv[12], (void *)h_ExVbUnlock, (void **)&o_ExVbUnlock),
+                      MH_CreateHook(iv[11], (void *)h_ExIbLock, (void **)&o_ExIbLock),
+                      MH_CreateHook(iv[12], (void *)h_ExIbUnlock, (void **)&o_ExIbUnlock)};
+    vb->lpVtbl->Release(vb); ib->lpVtbl->Release(ib);
+    slog("[Memory] Owners: buffer lock hooks %s %s %s %s, enable %s", MH_StatusToString(s[0]), MH_StatusToString(s[1]),
+         MH_StatusToString(s[2]), MH_StatusToString(s[3]), MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
 }
 
 HRESULT ex_present_result(HRESULT hr) {
@@ -477,6 +629,7 @@ void ex_device_created(IDirect3DDevice9 *dev, void **vt) {
     for (int i = 0; i < 6; i++) ok += s[i] == MH_OK;
     slog("D3D9Ex: resource creation hooks %d/6 (%s), enable %s", ok, MH_StatusToString(s[0]), MH_StatusToString(MH_EnableHook(MH_ALL_HOOKS)));
     if (cfg.d3d9ex == 1) ex_hook_staging(dev);
+    if (g_memTrack) ex_hook_buffer_locks(dev);
 }
 
 /* One line after every load and at exit. */

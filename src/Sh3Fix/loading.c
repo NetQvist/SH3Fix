@@ -33,6 +33,7 @@ static void fast_dxt_report(void);
 static unsigned g_ldNotDrawn;
 /* Core of the decision, separate from the stack scan so it can be tested. */
 static int loading_skip_at(int loading, LONGLONG now) {
+    g_memInLoad = loading;   /* memory.c measures D3D calls only during loads */
     if (!loading) {
         if (g_ldShown || g_ldSkipped) {
             slog("loading screen done: %u frames shown, %u skipped (LoadScreenMaxFps %d), %u not drawn either (SkipLoadingFrameDraw)",
@@ -44,6 +45,7 @@ static int loading_skip_at(int loading, LONGLONG now) {
             fast_dxt_report();
             loadfast_report();
             log_memory("after load");
+            mem_report("after load");
             ex_load_done();
             ex_report();
         }

@@ -1951,6 +1951,7 @@ static LONG CALLBACK test_crash(EXCEPTION_POINTERS *e) {
 }
 #include "dxt_tests.h"
 #include "loadfast_tests.h"
+#include "memory_tests.h"
 
 int main(int argc, char **argv) {
     g_verbose = argc > 1 && !strcmp(argv[1], "-v");
@@ -2034,6 +2035,12 @@ int main(int argc, char **argv) {
     RUN(t_post_ao);
     RUN(t_soft_particles);
     RUN(t_flip_model);
+    RUN(t_mem_hash);
+    RUN(t_mem_share);
+    RUN(t_mem_compress);
+    RUN(t_mem_mesh);
+    RUN(t_mem_owners);
+    RUN(t_mem_lfh);
 
     DestroyWindow(g_testWnd);
     printf("%d passed, %d failed\n", g_pass, g_fail);

@@ -17,6 +17,7 @@
 //   screenshot.c Print Screen: the shown frame saved as a PNG (WIC on a worker thread) in [Screenshot] Folder, a tick
 //   dxt.c        DXT1/3/5 block encoder, source conversion and box-filter mips for FastTextureCompression
 //   loadfast.c   faster Kernel loading code with identical results: vertex-cache optimiser, TGA RLE reader, pixel writer
+//   memory.c     [Memory]: allocation owners, mesh arrays, low-fragmentation heap, DXT1 for 16-bit textures, shared duplicates
 //   proxy.c      Direct3DCreate9 export, runtime selection, build/profile string
 // Game addresses and object layouts used here are documented in docs/sh3fix.md, docs/display.md and docs/binaries/.
 #ifndef SH3FIX_H
@@ -67,6 +68,12 @@ typedef struct {
     int ld_fast_loader;                       /* FastLoaderLookup: index for the model loader's FindByID (2 = check mode) */
     int ld_fast_weld;                         /* FastVertexWeld: CreateDrawList's vertex welding (loadfast.c, 2 = check mode) */
     int ld_skip_frame_draw;                   /* SkipLoadingFrameDraw: skipped loading-screen frames not drawn either */
+    /* [Memory] (memory.c) */
+    int mem_owners;                           /* Owners: log who allocated the process's private memory after each load */
+    int mem_mesh_data;                        /* MeshData: log the CPU-side mesh arrays of the meshes given draw lists */
+    int mem_lfh;                              /* LowFragmentationHeap: switch every heap to the low-fragmentation heap */
+    int mem_compress_plain;                   /* CompressPlainTextures: mipmapped 16-bit R5G6B5 textures as DXT1 */
+    int mem_share_textures;                   /* ShareDuplicateTextures: identical textures share one device texture */
     /* [LoadScreens] */
     int ls_enabled, ls_maxscale;
     float ls_tx, ls_ty, ls_sx, ls_sy;
@@ -119,6 +126,7 @@ int seen_first(void *table, int *n, int cap, const void *key, size_t size);
 #define KERNEL_D3DX_LOADSURF 0x2053b    /* static D3DX: D3DXLoadSurfaceFromMemory, stdcall 10 args (ret 0x28 at +0xe2) */
 #define KERNEL_D3DX_FILTERTEX 0x2098a   /* static D3DX: D3DXFilterTexture, stdcall 4 args (ret 0x10 at +0x2ed) */
 #define KERNEL_TEX_FORMATS  0x6958c      /* texture loader's format table: 2 rows x 22 D3DFORMATs (uncompressed, DXT) */
+#define KERNEL_TEX_CREATE   0x19910      /* texture loader: creates and fills an sTexture's device texture (sTexture in EDI, bool in AL) */
 /* sCamera */
 #define CAM_POS_X           0x90         /* position x, y, z (floats) */
 #define CAM_POS_Z           0x98
@@ -161,6 +169,22 @@ void ex_device_created(IDirect3DDevice9 *dev, void **vt);  /* the game's device:
 HRESULT ex_present_result(HRESULT hr);   /* 9Ex success codes the game doesn't know -> D3D_OK */
 void ex_report(void);                    /* one-line summary of the pool changes */
 void ex_load_done(void);                 /* loading.c after a load: free the staging copies left */
+typedef struct { UINT w, h, levels; D3DFORMAT fmt; DWORD hash[4]; unsigned long long bytes; } ExDigest;
+extern int g_exHash;                     /* memory.c sets it: hash the levels written through staging copies */
+int ex_tex_digest(IDirect3DTexture9 *t, ExDigest *d);   /* content hash of a fully uploaded texture, 0 = none */
+int ex_tex_rewritten(IDirect3DTexture9 *t);              /* locked again after its upload, or written in parts */
+void ex_tex_mark_shared(IDirect3DTexture9 *t);           /* in memory.c's share table: report its final Release */
+/* memory.c: [Memory] */
+void mem_hash_level(const BYTE *bits, INT pitch, UINT w, UINT h, D3DFORMAT fmt, UINT level, DWORD hash[4]);
+void mem_texture_gone(IDirect3DTexture9 *t, const DWORD hash[4]);   /* ex.c: a shared texture's last reference went */
+void mem_install_early(void);            /* DllMain: the allocation owner hooks (Owners) */
+void mem_install(void);                  /* game window: heaps, Kernel texture loader and mesh hooks */
+void mem_report(const char *when);       /* after each load and at exit */
+/* Owners: private memory growth per kind of D3D call during loads (ex.c) */
+enum { MT_VB_CREATE, MT_VB_LOCK, MT_VB_UNLOCK, MT_IB_CREATE, MT_IB_LOCK, MT_IB_UNLOCK, MT_TEX_CREATE, MT_TEX_LOCK, MT_TEX_UNLOCK, MT_N };
+extern int g_memTrack, g_memInLoad;
+LONGLONG mem_track_begin(void);          /* -1 when not measuring */
+void mem_track_end(int cat, LONGLONG start);
 /* MH_CreateHook on code at a fixed address after comparing its first bytes (and, with ret, the bytes at retOff:
    the `ret N` that fixes the argument count). Logs and returns 0 when anything doesn't match. */
 int hook_checked(const char *what, void *addr, const void *prologue, size_t n, int retOff, const void *ret, size_t retN,
